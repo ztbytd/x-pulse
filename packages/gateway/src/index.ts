@@ -147,6 +147,11 @@ export interface TweetClient {
         forceBodyMode: 'json';
     }): Promise<unknown>;
 }
+function rethrowXCreditsDepleted(error: unknown): void {
+    if (typeof error === 'object' && error !== null && 'code' in error && Number(error.code) === 402)
+        throw new DomainError('X_CREDITS_DEPLETED', 402, 'X API 余额不足，请在 X 开发者控制台补充额度。');
+}
+
 export class XOfficialWriter implements WriteAdapter {
     readonly mode = 'live' as const;
     readonly textCostMicros: number;
@@ -214,7 +219,8 @@ export class XOfficialWriter implements WriteAdapter {
                 throw new Error('Missing media ID');
             return { id };
         }
-        catch {
+        catch (error) {
+            rethrowXCreditsDepleted(error);
             throw new DomainError('MEDIA_UPLOAD_FAILED', 502, '图片上传未确认，请稍后核对或重试。');
         }
     }
@@ -226,7 +232,8 @@ export class XOfficialWriter implements WriteAdapter {
             const parsed=z.object({data:z.object({id:z.string().min(1)})}).safeParse(result);
             if(!parsed.success||parsed.data.data.id!==id)throw new Error('Invalid metadata response');
         }
-        catch {
+        catch (error) {
+            rethrowXCreditsDepleted(error);
             throw new DomainError('MEDIA_UPLOAD_FAILED', 502, '图片替代文本未确认，请稍后重试。');
         }
     }
@@ -244,6 +251,7 @@ export class XOfficialWriter implements WriteAdapter {
             return { id: response.data.id };
         }
         catch (error) {
+            rethrowXCreditsDepleted(error);
             const status = typeof error === 'object' && error !== null && 'code' in error ? Number(error.code) : undefined;
             if (status === 429)
                 throw new DomainError('UPSTREAM_RETRY_SAFE', 429, '发布服务限流，本次请求已明确拒绝。');

@@ -200,7 +200,7 @@ export class PublishService {
                     const code = error instanceof DomainError ? error.code : 'UPSTREAM_RESULT_UNKNOWN';
                     if (credentialFailures.has(code))
                         exposureMicros = Math.max(0, exposureMicros - currentStepCost);
-                    const definitelyRejected = !task.publishedTweetId && (credentialFailures.has(code) || code === 'UPSTREAM_RETRY_SAFE' || code === 'PUBLISH_REJECTED');
+                    const definitelyRejected = !task.publishedTweetId && (credentialFailures.has(code) || code === 'UPSTREAM_RETRY_SAFE' || code === 'PUBLISH_REJECTED' || code === 'X_CREDITS_DEPLETED');
                     if (!settled) {
                         if (credentialFailures.has(code))
                             await budget.settle(reservation, { status: exposureMicros ? 'charged' : 'released', costMicros: exposureMicros, itemsCount: assets.length });

@@ -233,6 +233,12 @@ describe('rotating X OAuth 2.0 refresh tokens', () => {
 });
 
 describe('OAuth 2.0 write and identity adapters', () => {
+  it('reports the real bearer HTTP 402 response as depleted credits without retrying', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ title: 'Payment Required', type: 'https://api.x.com/2/problems/credits-depleted', token: 'private-upstream-token' }, { status: 402 }));
+    const writer = new XOfficialWriter({ ...pricing, bearerToken: 'private-user-access-token', fetcher });
+    await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'X_CREDITS_DEPLETED', statusCode: 402 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
   it('sends bearer-authenticated v2 media, ALT and post calls without redirects or retries', async () => {
     const fetcher = vi.fn<typeof fetch>().mockImplementation(async url => Response.json({ data: { id: String(url).endsWith('/tweets') ? 'post-id' : 'media-id' } }));
     const writer = new XOfficialWriter({ ...pricing, bearerToken: 'private-user-access-token', fetcher });

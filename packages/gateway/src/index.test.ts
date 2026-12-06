@@ -58,6 +58,12 @@ describe('X official write adapter', () => {
         await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'PUBLISH_OUTCOME_UNKNOWN' });
         expect(client.tweet).toHaveBeenCalledTimes(1);
     });
+    it('reports depleted X credits as a definite payment rejection without exposing the upstream body', async () => {
+        const client = { tweet: vi.fn().mockRejectedValue({ code: 402, data: { token: 'private-upstream-token' } }) };
+        const writer = new XOfficialWriter({ ...options, client });
+        await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'X_CREDITS_DEPLETED', statusCode: 402, message: 'X API 余额不足，请在 X 开发者控制台补充额度。' });
+        expect(client.tweet).toHaveBeenCalledTimes(1);
+    });
 });
 describe('X image publishing adapter', () => {
     const options = { appKey: 'key', appSecret: 'secret', accessToken: 'token', accessSecret: 'secret', textCostMicros: 15000, urlCostMicros: 200000, mediaUploadCostMicros: 1000, mediaMetadataCostMicros: 5000 };
@@ -76,5 +82,14 @@ describe('X image publishing adapter', () => {
         const writer = new XOfficialWriter({ ...options, client });
         await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'UPSTREAM_RETRY_SAFE' });
         await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'PUBLISH_OUTCOME_UNKNOWN' });
+    });
+    it('preserves the payment rejection for image and ALT operations so scheduling does not retry them as media failures', async () => {
+        const client = { tweet: vi.fn(), uploadImage: vi.fn().mockRejectedValue({ code: 402 }), createMediaMetadata: vi.fn().mockRejectedValue({ code: 402 }) };
+        const writer = new XOfficialWriter({ ...options, client });
+        await expect(writer.uploadMedia(new Uint8Array([1, 2]), 'image/png')).rejects.toMatchObject({ code: 'X_CREDITS_DEPLETED', statusCode: 402 });
+        await expect(writer.setMediaMetadata('media', 'description')).rejects.toMatchObject({ code: 'X_CREDITS_DEPLETED', statusCode: 402 });
+        expect(client.uploadImage).toHaveBeenCalledTimes(1);
+        expect(client.createMediaMetadata).toHaveBeenCalledTimes(1);
+        expect(client.tweet).not.toHaveBeenCalled();
     });
 });

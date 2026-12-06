@@ -272,6 +272,21 @@ describe('PublishService', () => {
     expect(await budget.summary()).toMatchObject({ spentMicros: 15000, reservedMicros: 0 });
   });
 
+  it.each([false, true])('does not automatically retry depleted-credit failures and retains conservative accounting (reply=%s)', async (reply) => {
+    const { publish, writer, budget, tasks } = publishFixture();
+    if (reply) vi.mocked(writer.publish).mockResolvedValueOnce({ id: 'confirmed-main' });
+    vi.mocked(writer.publish).mockRejectedValue(new DomainError('X_CREDITS_DEPLETED', 402, 'X API 余额不足'));
+    const request = reply ? { ...input, content: 'A useful note https://example.com', splitUrlToReply: true } : input;
+    const task = await publish.publish(request);
+    expect(task).toMatchObject({ status: reply ? 'partial' : 'failed', errorMessage: 'X_CREDITS_DEPLETED', publishedTweetId: reply ? 'confirmed-main' : null });
+    expect((await tasks.getByKey(request.idempotencyKey))?.status).toBe(task.status);
+    expect((await publish.publish(request)).status).toBe(task.status);
+    expect((await publish.retrySafe(request)).status).toBe(task.status);
+    expect(writer.publish).toHaveBeenCalledTimes(reply ? 2 : 1);
+    expect(await budget.summary()).toMatchObject({ spentMicros: reply ? 215000 : 15000, reservedMicros: 0 });
+    expect((await budget.records())[0]?.status).toBe('uncertain');
+  });
+
   it('rejects reusing a mock idempotency key for a live publication', async () => {
     const tasks = new MemoryTasks();
     const cache = new MemoryCache();
