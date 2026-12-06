@@ -6,7 +6,7 @@ X 热门洞察与内容发布平台。
 
 ## 本地启动
 
-环境：Node.js 24 LTS（最低 22.12）、pnpm 11.25.0；持久化模式还需要 Docker Compose。
+环境：Node.js 24 LTS（最低 22.13）、pnpm 11.25.0；持久化模式还需要 Docker Compose。
 
 ```sh
 pnpm install --frozen-lockfile

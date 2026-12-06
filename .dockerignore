@@ -1,0 +1,12 @@
+.git
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/src/generated
+.env
+.env.*
+!.env.example
+coverage
+logs
+uploads
+backups
