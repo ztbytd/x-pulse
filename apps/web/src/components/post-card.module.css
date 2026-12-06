@@ -18,11 +18,12 @@
 .card :global(.post-action) { min-height: 28px; }
 
 .list:global(.posts-grid.list-view) { gap: 0; padding: 0 14px 5px; }
-:global(.posts-grid.list-view) .card { border: 0; border-radius: 0; border-bottom: 1px solid #edf0f5; padding: 10px 0 7px; }
+:global(.posts-grid.list-view) .card { position: relative; border: 0; border-radius: 0; border-bottom: 1px solid #edf0f5; padding: 10px 0 7px; }
 :global(.posts-grid.list-view) .card:hover { box-shadow: none; background: #fcfcff; }
 :global(.posts-grid.list-view) .card:last-child { border-bottom: 0; }
-:global(.posts-grid.list-view) .withMedia { display: grid; grid-template-columns: minmax(0, 1fr) 112px; gap: 14px; align-items: start; }
-:global(.posts-grid.list-view) .media { margin-top: 0; height: 76px; }
+:global(.posts-grid.list-view) .hasMedia :global(.post-card-header) { padding-right: 126px; }
+:global(.posts-grid.list-view) .withMedia { min-height: 36px; padding-right: 126px; }
+:global(.posts-grid.list-view) .media { position: absolute; top: 10px; right: 0; margin-top: 0; width: 112px; height: 76px; }
 :global(.posts-grid.list-view) .footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 16px; margin-top: 5px; }
 :global(.posts-grid.list-view) .card :global(.post-metrics) { justify-content: flex-start; gap: 14px; margin: 0; }
 :global(.posts-grid.list-view) .card :global(.post-card-actions) { border: 0; margin: 0 0 0 auto; padding: 0; gap: 13px; }
@@ -30,7 +31,8 @@
 
 @media (max-width: 620px) {
   .list:global(.posts-grid.list-view) { padding: 0 12px 5px; }
-  :global(.posts-grid.list-view) .withMedia { grid-template-columns: minmax(0, 1fr) 84px; gap: 9px; }
+  :global(.posts-grid.list-view) .hasMedia :global(.post-card-header), :global(.posts-grid.list-view) .withMedia { padding-right: 93px; }
+  :global(.posts-grid.list-view) .media { width: 84px; }
   :global(.posts-grid.list-view) .card :global(.post-metrics) { gap: 10px; }
   :global(.posts-grid.list-view) .card :global(.post-card-actions) { width: 100%; justify-content: space-between; gap: 5px; }
   :global(.posts-grid.list-view) .card :global(.post-action) { min-height: 32px; }

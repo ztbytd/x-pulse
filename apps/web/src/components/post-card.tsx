@@ -46,7 +46,7 @@ export function PostCard({ post: tweet, rank }: {
     } }
     function inspire() { if (!session.data?.authenticated || !session.data.user)
         return; const namespace = `${session.data.mode}:${session.data.user.username}`; sessionStorage.setItem(`xpulse-inspiration:${namespace}`, JSON.stringify({ text: tweet.text, authorHandle: tweet.authorHandle, url: tweetUrl ?? '' })); router.push('/compose?inspiration=1'); }
-    return <article className={`post-card ${styles.card}`}>
+    return <article className={`post-card ${styles.card} ${mediaUrls.length ? styles.hasMedia : ''}`}>
  <div className="post-card-header"><span className={`author-avatar avatar-${(rank ?? 1) % 5}`}>{avatarUrl && failedAvatar !== avatarUrl ? <img src={avatarUrl} alt={`${tweet.authorName || tweet.authorHandle}的头像`} loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailedAvatar(avatarUrl)}/> : Array.from(tweet.authorName.trim() || tweet.authorHandle)[0] || '?'}</span><div className="author-info"><strong>{tweet.authorName}</strong><span>@{tweet.authorHandle}<span className="meta-separator">·</span>{relativeTime(tweet.createdAt)}</span></div>{rank && <span className={`rank-badge ${rank <= 3 ? `rank-${rank}` : ''}`}>#{String(rank).padStart(2, '0')}</span>}</div>
  <div className={`${styles.body} ${mediaUrls.length ? styles.withMedia : ''}`}>
    <div className={styles.copy}><div ref={textRef} className={`post-text ${expanded ? 'expanded' : ''}`}>{tweet.text}</div>{(truncated || expanded) && <button className="text-button expand-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起' : '展开全文'}</button>}</div>
