@@ -13,6 +13,7 @@ try {
   runtime = await createRuntime(config);
   app = buildApp({ ...runtime, logger: true });
   app.addHook('onClose', runtime.close);
+  await runtime.start();
   let closing = false;
   const shutdown = async () => {
     if (closing) return;

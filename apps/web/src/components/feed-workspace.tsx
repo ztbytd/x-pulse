@@ -1,0 +1,60 @@
+'use client';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { RefreshCw, TrendingUp, Heart, Eye, Layers3, LayoutGrid, List, Bookmark as BookmarkIcon, Flame, Clock3, SlidersHorizontal } from 'lucide-react';
+import { api, errorMessage } from '../lib/api';
+import type { FeedResult, Trend, Settings, Bookmark, Preferences } from '../lib/types';
+import { number, usd, relativeTime } from '../lib/format';
+import { PostCard } from './post-card';
+import { Empty, ErrorNotice, Loading, StatCard } from './ui';
+export function FeedWorkspace({ source = 'global', keyword = '' }: {
+    source?: 'global' | 'keyword';
+    keyword?: string;
+}) {
+    const client = useQueryClient();
+    const [limit, setLimit] = useState('20'), [lang, setLang] = useState(''), [windowHours, setWindowHours] = useState('24'), [minLikes, setMinLikes] = useState('100'), [sortBy, setSortBy] = useState('score'), [excludeReplies, setExcludeReplies] = useState(true), [excludeRetweets, setExcludeRetweets] = useState(true), [grid, setGrid] = useState(true), [tab, setTab] = useState<'feed' | 'saved'>('feed'), [refreshError, setRefreshError] = useState('');
+    const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
+    const prefs = useQuery({ queryKey: ['preferences'], queryFn: () => api<Preferences>('/preferences') });
+    const woeid = source === 'global' ? 1 : (prefs.data?.defaultWoeid ?? 1);
+    const params = new URLSearchParams({ limit, minLikes, sortBy, windowHours, excludeReplies: String(excludeReplies), excludeRetweets: String(excludeRetweets), woeid: String(woeid) });
+    if (lang)
+        params.set('lang', lang);
+    if (source === 'keyword')
+        params.set('q', keyword);
+    const path = `/${source === 'global' ? 'hot' : 'search'}/posts?${params}`;
+    const key = ['feed', source, params.toString()];
+    const feed = useQuery({ queryKey: key, queryFn: () => api<FeedResult>(path), enabled: source === 'global' || Boolean(keyword.trim()) });
+    const trends = useQuery({ queryKey: ['trends', prefs.data?.defaultWoeid ?? 1], queryFn: () => api<{
+            trends: Trend[];
+            meta: FeedResult['meta'];
+        }>(`/hot/trends?woeid=${prefs.data?.defaultWoeid ?? 1}`), enabled: source === 'global' });
+    const bookmarks = useQuery({ queryKey: ['bookmarks'], queryFn: () => api<{
+            bookmarks: Bookmark[];
+        }>('/bookmarks') });
+    const force = useMutation({ mutationFn: () => api<FeedResult>(`${path}&forceRefresh=true`), onSuccess: data => { client.setQueryData(key, data); void client.invalidateQueries({ queryKey: ['billing'] }); setRefreshError(''); }, onError: error => setRefreshError(errorMessage(error)) });
+    useEffect(() => { if ((feed.data?.meta.estimatedCostUsd ?? 0) > 0)
+        void client.invalidateQueries({ queryKey: ['billing'] }); }, [feed.dataUpdatedAt, feed.data?.meta.estimatedCostUsd, client]);
+    useEffect(() => { if ((trends.data?.meta.estimatedCostUsd ?? 0) > 0)
+        void client.invalidateQueries({ queryKey: ['billing'] }); }, [trends.dataUpdatedAt, trends.data?.meta.estimatedCostUsd, client]);
+    useEffect(() => { setTab('feed'); }, [keyword]);
+    const posts = tab === 'saved' ? (bookmarks.data?.bookmarks.map(item => item.post) ?? []) : (feed.data?.posts ?? []);
+    const average = posts.length ? posts.reduce((sum, p) => sum + p.likes, 0) / posts.length : 0;
+    const totalViews = posts.reduce((sum, p) => sum + p.views, 0);
+    function refresh() { const price = settings.data?.pricing.readPageCostMicros; if (price === undefined) {
+        setRefreshError('暂时无法读取刷新费用，请稍后重试。');
+        return;
+    } if (window.confirm(`重新获取候选数据预计消耗 ${usd(price / 1e6)}，是否继续？`))
+        force.mutate(); }
+    return <>
+ {source === 'global' && <section className="trends-section"><div className="section-label"><TrendingUp size={17}/><strong>正在热议</strong><span>发现讨论中的新信号</span></div>{trends.error ? <span className="muted text-small">趋势暂不可用</span> : <div className="trend-chips">{trends.data?.trends.map((trend, i) => <Link className="trend-chip" href={`/search?q=${encodeURIComponent(trend.query)}`} key={`${trend.name}-${i}`}><span className="trend-order">{i + 1}</span>{trend.name}<TrendingUp size={13}/></Link>)}{trends.isPending && <span className="muted">正在获取趋势…</span>}</div>}</section>}
+ <div className="stats-grid stats-grid-three"><StatCard label="当前展示" value={<>{number(posts.length)}<small> 条</small></>} detail={feed.data?.meta.mode === 'mock' ? '合成演示样例' : '搜索候选集中的热门内容'} icon={<Layers3 size={19}/>}/><StatCard label="平均点赞" value={posts.length ? number(average) : '—'} detail="当前结果的平均互动表现" icon={<Heart size={19}/>}/><StatCard label="累计浏览" value={posts.length ? number(totalViews) : '—'} detail="当前结果的浏览量合计" icon={<Eye size={19}/>}/></div>
+ <section className="panel feed-panel"><div className="panel-heading feed-panel-heading"><div className="tabs"><button className={tab === 'feed' ? 'active' : ''} onClick={() => setTab('feed')}><Flame size={17}/>{source === 'global' ? '热门候选集' : '搜索结果'}</button><button className={tab === 'saved' ? 'active' : ''} onClick={() => setTab('saved')}><BookmarkIcon size={16}/>我的收藏{Boolean(bookmarks.data?.bookmarks.length) && <span className="count-badge">{bookmarks.data?.bookmarks.length}</span>}</button></div><div className="view-toggle"><button className={grid ? 'active' : ''} aria-label="网格视图" aria-pressed={grid} onClick={() => setGrid(true)}><LayoutGrid size={17}/></button><button className={!grid ? 'active' : ''} aria-label="列表视图" aria-pressed={!grid} onClick={() => setGrid(false)}><List size={18}/></button></div></div>
+ {tab === 'feed' && <div className="filter-toolbar"><div className="segmented" aria-label="展示数量">{['10', '20'].map(value => <button key={value} className={limit === value ? 'active' : ''} aria-pressed={limit === value} onClick={() => setLimit(value)}>Top {value}</button>)}</div><label className="filter-field"><span>语言</span><select value={lang} onChange={e => setLang(e.target.value)}><option value="">全部语言</option><option value="zh">中文</option><option value="en">英文</option><option value="ja">日文</option></select></label><label className="filter-field"><span>时间范围</span><select value={windowHours} onChange={e => setWindowHours(e.target.value)}><option value="24">近 24 小时</option><option value="168">近 7 天</option></select></label><label className="filter-field"><span>最低点赞</span><select value={minLikes} onChange={e => setMinLikes(e.target.value)}><option value="100">100 赞</option><option value="500">500 赞</option><option value="2000">2,000 赞</option><option value="5000">5,000 赞</option></select></label><label className="filter-field"><span>排序方式</span><select value={sortBy} onChange={e => setSortBy(e.target.value)}><option value="score">综合热度</option><option value="likes">点赞最多</option><option value="retweets">转发最多</option><option value="views">浏览最多</option></select></label><button className="button button-secondary refresh-button" onClick={refresh} disabled={force.isPending || settings.isPending || !keyword && source === 'keyword'}><RefreshCw size={16} className={force.isPending ? 'spin' : ''}/>刷新</button></div>}
+ {source === 'keyword' && tab === 'feed' && <div className="advanced-filters"><SlidersHorizontal size={16}/><span>筛选条件</span><label><input type="checkbox" checked={excludeReplies} onChange={e => setExcludeReplies(e.target.checked)}/>排除回复</label><label><input type="checkbox" checked={excludeRetweets} onChange={e => setExcludeRetweets(e.target.checked)}/>排除转推</label></div>}
+ {tab === 'feed' && feed.data && <div className={`data-state ${feed.data.meta.stale ? 'is-stale' : ''}`}><Clock3 size={14}/><span>{feed.data.meta.stale ? '历史快照' : feed.data.meta.fromCache ? '来自缓存' : '刚刚获取'} · {relativeTime(feed.data.meta.cachedAt)}</span><span className="data-state-cost">本次费用 {usd(feed.data.meta.estimatedCostUsd)}</span>{feed.data.meta.mode === 'mock' && <span className="subtle-badge">合成演示数据</span>}</div>}
+ {refreshError && <div className="panel-notice"><ErrorNotice message={refreshError}/></div>}
+ {tab === 'feed' && feed.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(feed.error)} retry={() => void feed.refetch()}/></div> : tab === 'saved' && bookmarks.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(bookmarks.error)} retry={() => void bookmarks.refetch()}/></div> : (tab === 'feed' && feed.isFetching && !feed.data) || (tab === 'saved' && bookmarks.isPending) ? <Loading label="正在整理热门内容…"/> : posts.length ? <div className={`posts-grid ${grid ? '' : 'list-view'}`}>{posts.map((tweet, index) => <PostCard key={tweet.id} post={tweet} rank={tab === 'feed' ? index + 1 : undefined}/>)}</div> : <Empty title={tab === 'saved' ? '收藏值得回看的内容' : source === 'keyword' && !keyword ? '从一个关键词开始' : '暂无符合条件的帖子'} description={tab === 'saved' ? '点击帖子上的收藏按钮，将灵感留在这里。' : source === 'keyword' && !keyword ? '输入关键词，查看相关的热门讨论。' : '试试降低点赞门槛，或切换语言与时间范围。'}/>}
+ <div className="panel-footer"><span>{tab === 'saved' ? '你的灵感素材库' : '基于候选集的本地热度排序'}</span><span>共 {posts.length} 条</span></div></section>
+ </>;
+}

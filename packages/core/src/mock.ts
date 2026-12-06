@@ -40,5 +40,9 @@ export class MockWriteAdapter implements WriteAdapter {
   readonly mode = 'mock' as const;
   readonly textCostMicros = 0;
   readonly urlCostMicros = 0;
-  async publish(_content: string, _replyToId?: string) { return { id: `mock-${randomUUID()}` }; }
+  readonly mediaUploadCostMicros = 0;
+  readonly mediaMetadataCostMicros = 0;
+  async uploadMedia(_data: Uint8Array, _mimeType: 'image/jpeg'|'image/png'|'image/webp') { return { id: `mock-media-${randomUUID()}` }; }
+  async setMediaMetadata(_id: string, _alt: string) {}
+  async publish(_content: string, _replyToId?: string, _mediaIds?: string[]) { return { id: `mock-${randomUUID()}` }; }
 }

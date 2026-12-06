@@ -156,11 +156,11 @@ describe('publish and stored resources', () => {
     expect(confirmed.statusCode).toBe(200);
   });
 
-  it('makes unsupported media, scheduling and connection checks explicit', async () => {
+  it('reports optional services unavailable when no adapters are supplied', async () => {
     const { app, writer } = setup();
     const send = vi.spyOn(writer, 'publish');
     const base = { method: 'POST' as const, url: '/api/v1/posts/publish' };
-    for (const extra of [{ scheduledAt: '2030-01-01T08:00:00+08:00' }, { mediaIds: ['media-id'] }]) {
+    for (const extra of [{ scheduledAt: '2030-01-01T08:00:00+08:00' }, { mediaIds: ['00000000-0000-4000-8000-000000000001'] }]) {
       expect((await app.inject({ ...base, payload: { content: 'Example', idempotencyKey: 'future-test-0001', ...extra } })).statusCode).toBe(501);
     }
     expect((await app.inject({ method: 'POST', url: '/api/v1/media/upload' })).statusCode).toBe(501);

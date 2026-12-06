@@ -1,12 +1,24 @@
 # X-Pulse
 
-X 热门洞察与内容发布平台。
+X 热门洞察与内容发布工作台。当前 MVP 已实现从热点发现、专题监控、收藏与草稿，到图文发布、定时排期、费用账本和凭据管理的完整流程。
 
-当前提供第一阶段的后端基础闭环：热门候选集、关键词搜索、趋势、缓存、预算账本、幂等文本发布和 PostgreSQL/Redis 持久化。默认使用合成 Mock 数据，上游 API 花费为零。
+默认运行本地 Mock：帖子为合成样例，发布不会发送到 X，上游费用为零。真实适配器已实现，尚未使用真实凭据执行收费联调。
 
-## 本地启动
+## 功能
 
-环境：Node.js 24 LTS（最低 22.13）、pnpm 11.25.0；持久化模式还需要 Docker Compose。
+| 页面 | 已实现功能 |
+| --- | --- |
+| 热门榜单 `/hot` | 趋势词、Top 10/20、语言与时间筛选、多维排序、缓存与历史状态、复制、收藏、灵感创作 |
+| 关键词雷达 `/search` | 关键词与高级语法查询、专题创建/编辑/删除、启停、巡检周期、最近巡检时间 |
+| 发帖工作台 `/compose` | 加权字数、最多四张图片、排序与 ALT、效果预览、草稿、立即发布、定时发布、取消排期和结果记录 |
+| 费用与配额 `/billing` | UTC 月度账本、预算硬上限、在途预留、缓存命中率、每日费用和调用审计 |
+| 系统设置 `/settings` | 缓存与地区偏好、服务凭据加密保存/替换/清除、掩码状态和计费可控的连接测试 |
+
+管理员登录使用 bcrypt 密码哈希与 HttpOnly Cookie 会话。浏览器通过 Next.js 同源代理访问 API，服务密钥不会发送到浏览器。
+
+## 本地演示
+
+环境：Node.js 24 LTS（最低 22.13）、pnpm 11.25.0。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -14,86 +26,112 @@ pnpm db:generate
 pnpm dev
 ```
 
-API 默认监听 `http://127.0.0.1:4000`，`GET /health` 是进程存活检查。开发服务器通过 `development` 导出加载工作区源码。构建后的 JavaScript 可直接运行：
+打开 [http://localhost:3000](http://localhost:3000)，使用演示账号 `admin`、密码 `xpulse-demo`，或点击“进入演示工作台”。启动器同时运行 Web 和 API；默认端口分别为 `3000`、`4000`。
+
+默认 `STORAGE_MODE=memory`，API 进程内的调度器可以演示排期和专题巡检。收藏、草稿、账本、排期及保存的凭据在重启后清空。图片文件保存在 `UPLOAD_DIR`，默认是仓库下的 `uploads/`。
+
+复制 `.env.example` 为仓库根目录 `.env` 可修改配置。进程环境变量优先于 `.env`；`WEB_PORT`、`PORT` 可调整本地端口。
+
+## PostgreSQL、Redis 与 Worker
+
+持久化开发需要 Docker Compose。
+
+```sh
+pnpm infra:up
+pnpm db:migrate
+```
+
+将 `.env` 中的 `STORAGE_MODE` 改为 `persistent`，再运行：
+
+```sh
+pnpm dev
+```
+
+启动器会同时运行 Web、API 和独立 Worker。PostgreSQL、Redis 默认仅绑定本机 `15432`、`16379` 端口。定时任务状态保存在 PostgreSQL，BullMQ 队列保存在 Redis；Worker 执行到期发布、专题巡检与队列恢复。
+
+也可以分别运行服务：
+
+```sh
+pnpm dev:api
+pnpm dev:web
+```
+
+独立启动 Worker 前先构建：
+
+```sh
+pnpm build:api
+pnpm worker
+```
+
+API 与 Worker 必须使用相同的数据库、Redis、`UPLOAD_DIR`、`MASTER_KEY` 和运行模式。运行 `pnpm infra:down` 停止本地基础服务并保留数据卷。
+
+## 图片、排期与发布结果
+
+- 每条帖子最多四张不同图片，支持 JPG、PNG、WEBP；单张不超过 5 MiB、4000 万像素。服务端检查文件内容、声明类型并实际解码，随后保留原始文件。
+- 编辑器支持拖放、排序、ALT 替代文本和纯图片帖子。图片先保存为内部媒体标识，发布时才上传到 X；客户端不能直接提交外部 X 媒体 ID。
+- 草稿、发布任务和未取消的排期引用图片时，图片不能删除。排期保存图片版本，ALT 变化后需重新确认，避免静默发送修改后的内容。
+- 定时输入使用浏览器当前时区，并以含时区的时间提交；界面显示时区。仅待发送或阻塞中的排期可以取消。
+- 每次发布与排期都有持久化幂等标识。相同请求重试返回原记录；修改正文、媒体顺序、ALT 版本或排期时间会形成新请求。
+- `uncertain` 表示结果未确认，`partial` 表示主帖已发送而回复待核对。这两类任务不会自动重发主帖，需先核对 X 账号记录。
+
+含 URL 的主帖与回复分别计费。“链接放入首条回复”按整个组合估算费用，不标注为省费。
+
+## 管理员登录与凭据
+
+本地 Mock 演示账号只在监听本机、未配置管理员登录时启用。使用自己的登录配置时，运行：
+
+```sh
+pnpm auth:hash
+```
+
+命令从终端隐藏读取密码，输出 bcrypt 哈希。将哈希保存至 `ADMIN_PASSWORD_HASH`，并配置 `ADMIN_USERNAME` 和至少 32 字符的 `SESSION_SECRET`。
+
+通过设置页保存 API 凭据需要 `MASTER_KEY`：64 位十六进制字符串，对应 32 个随机字节。各凭据字段使用 AES-256-GCM 加密保存；页面只返回配置状态及尾部四位。持久化模式将加密记录写入 PostgreSQL。
+
+凭据可由环境变量提供，也可在设置页保存完整新值。清除操作会禁用对应服务，包括其环境变量回退；重新保存完整凭据后恢复。请将主密钥与数据库一并纳入备份安排；更换主密钥后，原加密记录需要原密钥或重新录入。
+
+真实模式需要：
+
+1. `MOCK_MODE=false`、`STORAGE_MODE=persistent`。
+2. `ADMIN_TOKEN`、管理员登录配置、`COOKIE_SECURE=true`，以及明确的 HTTPS `ALLOWED_WEB_ORIGINS`。
+3. 读取与发布凭据，以及 `.env.example` 中的明确费率；图片上传和 ALT 可配置为供应商确认的零费率。
+4. 点击真实连接测试前，配置 `READ_CONNECTION_COST_MICROS` / `X_CONNECTION_COST_MICROS`。连接测试也经过预算预留；Mock 检查不会访问真实服务。
+
+## 预算与数据范围
+
+内部使用整数微美元（1 USD = 1,000,000 微美元）。调用前原子预留整个发布组合所需额度，失败时释放确定未尝试的后续步骤；已发出的请求即使超时、返回 429 或结果未知，也保留可能发生的估算费用。
+
+预算达到 70% 后，专题巡检的基础间隔加倍；达到上限后停止新增收费调用，查询使用缓存或最近快照，排期等待预算恢复。Mock 与真实模式的缓存、收藏、草稿、发布记录、专题、排期、队列及浏览器暂存空间分开。
+
+热门榜单是单页搜索候选集的本地排序，每页最多 20 个候选，筛选后可能不足 Top 10/20。真实热门搜索目前使用全球范围，地区设置用于趋势词。账本使用 UTC 月份，本地估算需要与供应商账单核对。
+
+## 构建、测试与部署
 
 ```sh
 pnpm build
 pnpm start
 ```
 
-可复制 `.env.example` 为仓库根目录 `.env` 调整配置。默认 `MOCK_MODE=true`、`STORAGE_MODE=memory`，无需数据库和 API 密钥，重启后清空内存数据。
-
-## 持久化模式
-
-```sh
-pnpm infra:up
-pnpm db:generate
-pnpm db:migrate
-```
-
-将 `.env` 中的 `STORAGE_MODE` 改为 `persistent` 后启动 API。PostgreSQL、Redis 分别绑定本机 `15432`、`16379` 端口。迁移命令与 API 均读取根目录 `.env`，进程环境变量优先。运行 `pnpm infra:down` 停止容器并保留数据卷。示例数据库密码用于本地开发。
-
-## 当前 API
-
-| 路由 | 行为 |
-| --- | --- |
-| `GET /api/v1/hot/posts` | 候选集过滤、热度/点赞/转发/浏览排序，Top 10/20 |
-| `GET /api/v1/hot/trends` | 指定 WOEID 的趋势，缓存 30 分钟 |
-| `GET /api/v1/search/posts` | 关键词搜索，保留高级搜索语法 |
-| `GET/POST /api/v1/keywords` | 读取、保存监控词，尚未开启定时巡检 |
-| `DELETE /api/v1/keywords/:id` | 删除监控词 |
-| `POST /api/v1/posts/publish` | 立即文本发布、外链确认和拆分回复 |
-| `GET /api/v1/posts/tasks` | 当前 Mock/真实模式各自的发布记录 |
-| `GET /api/v1/billing/summary` | 月预算、预留、水位、缓存命中率、每日费用 |
-| `GET /api/v1/billing/usage` | 月度调用账本 |
-
-设置 `ADMIN_TOKEN` 后，所有 `/api/` 请求需带 `Authorization: Bearer <token>`。非本机监听或真实模式必须配置至少 32 字符的 token。
-
-```sh
-curl "http://127.0.0.1:4000/api/v1/hot/posts?limit=10&minLikes=100"
-curl "http://127.0.0.1:4000/api/v1/search/posts?q=AI%20Agent&limit=20"
-curl "http://127.0.0.1:4000/api/v1/billing/summary"
-```
-
-榜单参数：`limit=10|20`、`lang`、`minLikes`、`sortBy=score|likes|views|retweets`、`windowHours=24|168`、`excludeReplies=true|false`、`excludeRetweets=true|false`、`woeid`、`forceRefresh=true|false`；搜索接口额外要求 `q`。月度接口接受 `month=YYYY-MM`，按 UTC 月份记账。相同条件默认缓存 15 分钟，每客户端每分钟最多强制刷新两次，失败回源有短暂冷却。
-
-发布请求示例：
-
-```json
-{
-  "content": "X-Pulse 开发记录",
-  "idempotencyKey": "unique-request-0001",
-  "allowUrl": false,
-  "splitUrlToReply": false
-}
-```
-
-相同键和请求返回原任务；更换正文或选项后复用旧键返回 `409`。正文遵循 X 的 280 加权字符规则。含 URL 需要 `allowUrl=true` 或拆分回复；主帖与回复分别计费。
-
-## 验证
+`pnpm start` 启动构建后的 Web 和 API；持久化模式同时启动 Worker。
 
 ```sh
 pnpm typecheck
 pnpm test
 pnpm test:integration
 pnpm smoke
+pnpm test:e2e
 ```
 
-集成测试需要容器和数据库迁移，只清理自身创建的数据。HTTP 冒烟测试启动临时 API，检查鉴权、缓存、幂等发布与账本。设置 `SMOKE_STORAGE_MODE=persistent` 可验证持久化模式，并保留带 `smoke-` 前缀的 Mock 发布记录。GitHub Actions 执行同一套验证。
+验证环境、具体检查项和最新结果见[测试记录](docs/testing.md)。Docker 生产启动、HTTPS、共享媒体卷和备份步骤见[部署说明](docs/deployment.md)。
 
-## 目录与后续阶段
+## 目录
 
-- `apps/api`：Fastify 路由、配置和启动入口
-- `packages/core`：预算、榜单、发布服务与内存/Mock 实现
-- `packages/gateway`：TwitterAPI.io 读取和 X OAuth 1.0a 写入适配器
-- `packages/database`：Prisma 模型、迁移、PostgreSQL 仓储与 Redis 缓存
-- `scripts`：HTTP 冒烟验证
-- `docs`：原始方案和实施说明
+- `apps/web`：Next.js 五个业务页面、登录和同源代理
+- `apps/api`：Fastify API、会话、媒体与凭据路由、服务和 Worker 入口
+- `packages/core`：预算、榜单、发布、媒体与凭据领域服务
+- `packages/gateway`：第三方读取、X 官方写入和动态凭据适配
+- `packages/database`：Prisma 模型、迁移、PostgreSQL 仓储和 Redis 缓存
+- `packages/scheduler`：排期、专题巡检、BullMQ 与内存调度器
+- `scripts`：开发启动、密码哈希和 HTTP 冒烟验证
 
-真实适配器已通过注入 HTTP/客户端的测试，尚未使用真实凭据进行收费联调。真实模式要求持久化、管理员 token、服务凭据和明确的价格配置。
-
-“热门榜单”是单页搜索候选集的本地排序，未承诺全站覆盖。真实热帖搜索目前支持全球候选集，地区仅用于趋势接口。
-
-后续阶段包括 Next.js 五个业务页面、Cookie 登录、收藏、草稿、媒体、BullMQ 定时任务、凭据加密管理和部署。当前媒体、排期和真实连通性检测接口返回 `501`。
-
-设计调整和运行边界见[实施说明](docs/implementation.md)。[原始方案](docs/x-pulse-plan.md)保留为需求参考，接口行为以代码和本说明为准。仓库尚未指定开源许可证。
+设计依据与运行边界见[实施说明](docs/implementation.md)。[原始方案](docs/x-pulse-plan.md)保留为需求参考，实际行为以代码和现行文档为准。仓库尚未指定开源许可证。

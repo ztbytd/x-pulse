@@ -42,6 +42,7 @@ export interface FeedResult {
 export interface Trend { name: string; query: string }
 export interface ReadAdapter {
   mode: Mode;
+  ensureReady?(): Promise<void>;
   maxReadCostMicros: number;
   trendsCostMicros: number;
   search(query: FeedQuery): Promise<{ posts: Post[]; costMicros: number }>;
@@ -51,7 +52,14 @@ export interface WriteAdapter {
   mode: Mode;
   textCostMicros: number;
   urlCostMicros: number;
-  publish(content: string, replyToId?: string): Promise<{ id: string }>;
+  mediaUploadCostMicros?: number;
+  mediaMetadataCostMicros?: number;
+  ensureReady?(): Promise<void>;
+  /** Pin credentials for one logical publication, including media and replies. */
+  snapshot?(): Promise<WriteAdapter>;
+  uploadMedia?(data: Uint8Array, mimeType: 'image/jpeg' | 'image/png' | 'image/webp'): Promise<{ id: string }>;
+  setMediaMetadata?(id: string, alt: string): Promise<void>;
+  publish(content: string, replyToId?: string, mediaIds?: string[]): Promise<{ id: string }>;
 }
 
 export interface UsageRecord {
@@ -79,6 +87,7 @@ export interface BudgetSummary {
 }
 export interface Reservation {
   id: string;
+  mode?: Mode;
   month: string;
   amountMicros: number;
   limitMicros: number;
@@ -89,7 +98,7 @@ export interface Reservation {
 }
 export interface LedgerStore {
   reserve(input: Reservation): Promise<boolean>;
-  settle(id: string, input: { status: 'charged' | 'released' | 'uncertain'; costMicros: number; itemsCount: number; httpStatus?: number }): Promise<void>;
+  settle(id: string, input: { status: 'charged' | 'released' | 'uncertain'; costMicros: number; itemsCount: number; httpStatus?: number; unusedMicros?: number }): Promise<void>;
   recordCacheHit(month: string, createdAt: string): Promise<void>;
   summary(month: string): Promise<BudgetSummary>;
   records(month: string): Promise<UsageRecord[]>;
@@ -110,6 +119,8 @@ export interface PublishInput {
   idempotencyKey: string;
   allowUrl: boolean;
   splitUrlToReply: boolean;
+  mediaIds?: string[];
+  mediaVersions?: number[];
 }
 export interface PublishTask {
   id: string;
@@ -118,6 +129,7 @@ export interface PublishTask {
   requestHash: string;
   content: string;
   replyContent: string | null;
+  mediaIds?: string[];
   status: PublishStatus;
   publishedTweetId: string | null;
   replyTweetId: string | null;
@@ -134,15 +146,20 @@ export interface TaskStore {
 }
 export interface WatchedKeyword {
   id: string;
+  mode: Mode;
   keyword: string;
   minLikes: number;
   lang: string;
   cronIntervalMin: number;
   isActive: boolean;
   createdAt: string;
+  lastFetchedAt: string | null;
 }
+export type KeywordInput = Pick<WatchedKeyword, 'keyword' | 'minLikes' | 'lang' | 'cronIntervalMin' | 'isActive'>;
 export interface KeywordStore {
-  list(): Promise<WatchedKeyword[]>;
-  create(input: Omit<WatchedKeyword, 'id' | 'createdAt'>): Promise<WatchedKeyword>;
-  delete(id: string): Promise<boolean>;
+  list(mode?: Mode): Promise<WatchedKeyword[]>;
+  create(input: KeywordInput, mode?: Mode): Promise<WatchedKeyword>;
+  update(id: string, input: Partial<KeywordInput>, mode?: Mode): Promise<WatchedKeyword | null>;
+  markFetched(id: string, fetchedAt: string, mode?: Mode): Promise<void>;
+  delete(id: string, mode?: Mode): Promise<boolean>;
 }

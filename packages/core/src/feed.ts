@@ -26,6 +26,7 @@ export function feedCacheKey(query: FeedQuery, mode: string): string {
 
 export class FeedService {
   private readonly now: () => Date;
+  private ttlSeconds: number;
   constructor(private readonly options: {
     reader: ReadAdapter; cache: CacheStore; snapshots: SnapshotStore; budget: BudgetGuard;
     cacheTtlSeconds: number; now?: () => Date;
@@ -34,6 +35,29 @@ export class FeedService {
     assertMicros(options.reader.maxReadCostMicros, 'maxReadCostMicros');
     assertMicros(options.reader.trendsCostMicros, 'trendsCostMicros');
     if (!Number.isFinite(options.cacheTtlSeconds) || options.cacheTtlSeconds <= 0) throw new DomainError('INVALID_TTL', 422, 'Cache TTL must be positive');
+    this.ttlSeconds = options.cacheTtlSeconds;
+  }
+
+  get cacheTtlSeconds(): number { return this.ttlSeconds; }
+
+  updateTtl(cacheTtlSeconds: number): void {
+    if (!Number.isInteger(cacheTtlSeconds) || cacheTtlSeconds < 30 || cacheTtlSeconds > 86400) throw new DomainError('INVALID_TTL', 422, 'Cache TTL must be 30–86400 seconds');
+    this.ttlSeconds = cacheTtlSeconds;
+  }
+
+  private async effectiveTtl(): Promise<number> {
+    // In-flight reservations also occupy budget, so a concurrent group of
+    // requests can enter the warning zone before those requests settle.
+    try {
+      const summary = await this.options.budget.summary();
+      const limit = this.options.budget.monthlyLimitMicros;
+      if (limit <= 0 || summary.spentMicros + summary.reservedMicros >= limit * 0.7) return Math.max(this.ttlSeconds, 1800);
+      return this.ttlSeconds;
+    } catch {
+      // A statistics lookup after a successful paid read must not discard its
+      // data or trigger another provider call. Keep the conservative longer TTL.
+      return Math.max(this.ttlSeconds, 1800);
+    }
   }
 
   private meta(cachedAt: string, fromCache: boolean, stale = false, costMicros = 0, reason?: string): FeedResult['meta'] {
@@ -83,6 +107,7 @@ export class FeedService {
           return { posts: current.posts, meta: this.meta(current.cachedAt, true) };
         }
         try {
+          await reader.ensureReady?.();
           const reservation = await budget.reserve({ amountMicros: reader.maxReadCostMicros, kind: 'read', provider: reader.mode === 'mock' ? 'mock' : 'twitterapi_io', operationKey: key });
           incurredMicros = reader.maxReadCostMicros;
           let response: Awaited<ReturnType<ReadAdapter['search']>>;
@@ -90,7 +115,9 @@ export class FeedService {
             response = await reader.search({ ...query, q: query.q?.trim() });
             assertMicros(response.costMicros, 'read costMicros');
           } catch (error) {
-            await budget.settle(reservation, { status: 'uncertain', costMicros: reader.maxReadCostMicros, itemsCount: 0 });
+            const preflight = error instanceof DomainError && ['CREDENTIALS_UNAVAILABLE', 'MASTER_KEY_REQUIRED', 'CREDENTIAL_DECRYPT_FAILED'].includes(error.code);
+            await budget.settle(reservation, { status: preflight ? 'released' : 'uncertain', costMicros: preflight ? 0 : reader.maxReadCostMicros, itemsCount: 0 });
+            if (preflight) incurredMicros = 0;
             throw error;
           }
           await budget.settle(reservation, { status: 'charged', costMicros: response.costMicros, itemsCount: response.posts.length, httpStatus: 200 });
@@ -112,7 +139,7 @@ export class FeedService {
           }).slice(0, query.limit);
           const snapshot: CachedSnapshot = { key, posts, cachedAt: this.now().toISOString(), revision: randomUUID() };
           await snapshots.save(snapshot);
-          await cache.set(key, snapshot, this.options.cacheTtlSeconds);
+          await cache.set(key, snapshot, await this.effectiveTtl());
           return { posts, meta: this.meta(snapshot.cachedAt, false, false, response.costMicros) };
         } catch (error) {
           const failure = this.failure(error);
@@ -155,6 +182,7 @@ export class FeedService {
           return { trends: current.trends, meta: this.meta(current.cachedAt, true) };
         }
         try {
+          await reader.ensureReady?.();
           const reservation = await budget.reserve({ amountMicros: reader.trendsCostMicros, kind: 'trends', provider: reader.mode === 'mock' ? 'mock' : 'twitterapi_io', operationKey: key });
           incurredMicros = reader.trendsCostMicros;
           let response: Awaited<ReturnType<ReadAdapter['trends']>>;
@@ -162,7 +190,9 @@ export class FeedService {
             response = await reader.trends(woeid);
             assertMicros(response.costMicros, 'trends costMicros');
           } catch (error) {
-            await budget.settle(reservation, { status: 'uncertain', costMicros: reader.trendsCostMicros, itemsCount: 0 });
+            const preflight = error instanceof DomainError && ['CREDENTIALS_UNAVAILABLE', 'MASTER_KEY_REQUIRED', 'CREDENTIAL_DECRYPT_FAILED'].includes(error.code);
+            await budget.settle(reservation, { status: preflight ? 'released' : 'uncertain', costMicros: preflight ? 0 : reader.trendsCostMicros, itemsCount: 0 });
+            if (preflight) incurredMicros = 0;
             throw error;
           }
           await budget.settle(reservation, { status: 'charged', costMicros: response.costMicros, itemsCount: response.trends.length, httpStatus: 200 });

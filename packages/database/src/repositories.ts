@@ -1,4 +1,4 @@
-import { DomainError, type KeywordStore, type Mode, type PublishTask, type Snapshot, type SnapshotStore, type TaskStore, type WatchedKeyword } from '@x-pulse/core';
+import { DomainError, type KeywordInput, type KeywordStore, type Mode, type PublishTask, type Snapshot, type SnapshotStore, type TaskStore, type WatchedKeyword } from '@x-pulse/core';
 import { PrismaClient, Prisma } from './generated/prisma/client.js';
 
 export class PrismaSnapshots implements SnapshotStore {
@@ -23,12 +23,14 @@ function toTask(row: Prisma.PublishTaskGetPayload<object>): PublishTask {
     publishedTweetId: row.publishedTweetId, replyTweetId: row.replyTweetId,
     estimatedCostMicros: Number(row.estimatedCostMicros), errorMessage: row.errorMessage,
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+    ...(Array.isArray(row.mediaPaths) && row.mediaPaths.length ? { mediaIds: row.mediaPaths as string[] } : {}),
   };
 }
 
 function taskData(task: PublishTask) {
   if (!Number.isSafeInteger(task.estimatedCostMicros) || task.estimatedCostMicros < 0) throw new RangeError('Invalid estimated cost');
-  return { ...task, estimatedCostMicros: BigInt(task.estimatedCostMicros), createdAt: new Date(task.createdAt), updatedAt: new Date(task.updatedAt) };
+  const { mediaIds, ...data } = task;
+  return { ...data, mediaPaths: mediaIds ?? [], estimatedCostMicros: BigInt(task.estimatedCostMicros), createdAt: new Date(task.createdAt), updatedAt: new Date(task.updatedAt) };
 }
 
 export class PrismaTasks implements TaskStore {
@@ -70,18 +72,19 @@ function toKeyword(row: Prisma.WatchedKeywordGetPayload<object>): WatchedKeyword
   return {
     id: row.id, keyword: row.keyword, minLikes: row.minLikes, lang: row.lang,
     cronIntervalMin: row.cronIntervalMin, isActive: row.isActive, createdAt: row.createdAt.toISOString(),
+    mode: row.mode as Mode, lastFetchedAt: row.lastFetchedAt?.toISOString() ?? null,
   };
 }
 
 export class PrismaKeywords implements KeywordStore {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async list(): Promise<WatchedKeyword[]> {
-    return (await this.prisma.watchedKeyword.findMany({ orderBy: { createdAt: 'desc' } })).map(toKeyword);
+  async list(mode: Mode = 'mock'): Promise<WatchedKeyword[]> {
+    return (await this.prisma.watchedKeyword.findMany({ where: { mode }, orderBy: { createdAt: 'desc' } })).map(toKeyword);
   }
 
-  async create(input: Omit<WatchedKeyword, 'id' | 'createdAt'>): Promise<WatchedKeyword> {
-    const data = { ...input, keyword: input.keyword.trim(), lang: input.lang.trim().toLowerCase() };
+  async create(input: KeywordInput, mode: Mode = 'mock'): Promise<WatchedKeyword> {
+    const data = { ...input, mode, keyword: input.keyword.trim(), lang: input.lang.trim().toLowerCase() };
     try {
       return toKeyword(await this.prisma.watchedKeyword.create({ data }));
     } catch (error) {
@@ -90,7 +93,23 @@ export class PrismaKeywords implements KeywordStore {
     }
   }
 
-  async delete(id: string): Promise<boolean> {
-    return (await this.prisma.watchedKeyword.deleteMany({ where: { id } })).count > 0;
+  async update(id: string, input: Partial<KeywordInput>, mode: Mode = 'mock'): Promise<WatchedKeyword | null> {
+    const data = { ...input, ...(input.keyword !== undefined ? { keyword: input.keyword.trim() } : {}), ...(input.lang !== undefined ? { lang: input.lang.trim().toLowerCase() } : {}) };
+    try {
+      return await this.prisma.$transaction(async tx => {
+        if (!(await tx.watchedKeyword.updateMany({ where: { id, mode }, data })).count) return null;
+        const row = await tx.watchedKeyword.findUnique({ where: { id } });
+        return row ? toKeyword(row) : null;
+      });
+    } catch (error) {
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+      throw new DomainError('KEYWORD_EXISTS', 409, 'This keyword and language are already monitored');
+    }
+  }
+  async markFetched(id: string, fetchedAt: string, mode: Mode = 'mock'): Promise<void> {
+    await this.prisma.watchedKeyword.updateMany({ where: { id, mode }, data: { lastFetchedAt: new Date(fetchedAt) } });
+  }
+  async delete(id: string, mode: Mode = 'mock'): Promise<boolean> {
+    return (await this.prisma.watchedKeyword.deleteMany({ where: { id, mode } })).count > 0;
   }
 }

@@ -1,6 +1,7 @@
 .git
 **/node_modules
 **/dist
+**/.next
 **/*.tsbuildinfo
 **/src/generated
 .env
@@ -10,3 +11,5 @@ coverage
 logs
 uploads
 backups
+test-results
+playwright-report

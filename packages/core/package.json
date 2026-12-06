@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "twitter-text": "^3.1.0"
+    "twitter-text": "^3.1.0",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/twitter-text": "^3.1.0"

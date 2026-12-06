@@ -1,0 +1,71 @@
+# MVP 测试记录
+
+验证日期：2026-12-06。默认使用合成 Mock 数据或注入的上游客户端，不使用真实收费账号发帖。
+
+## 测试环境与结果
+
+| 验证层 | 环境 | 结果 |
+| --- | --- | --- |
+| 类型与构建 | Windows、Node.js 24.21、pnpm 11.25、TypeScript 5.9 | 全工作区类型检查、API 构建、Next.js 生产构建通过 |
+| 单元与 HTTP 契约 | Windows 与 Linux 容器，Vitest，17 个文件 | 两种环境均 150 项通过 |
+| 持久化集成 | Windows 与 Linux 容器，实际 PostgreSQL 16、Redis 7、BullMQ，4 个文件 | 两种环境均 22 项通过 |
+| 浏览器工作流 | Playwright、Chrome，生产构建 | 14 项通过 |
+| HTTP 冒烟 | 独立临时 API | 内存与持久化模式均通过 |
+| 依赖审计 | 完整依赖与开发依赖 | 已知漏洞 0 项 |
+| 容器构建 | Linux Debian、Node.js 24 | 冻结锁文件安装、Prisma 生成、API/Web 生产构建通过 |
+| HTTPS 编排 | 隔离 Docker Compose 项目 | 迁移、API、Worker、Web、Nginx、备份服务启动通过 |
+| 恢复与幂等 | 停止/恢复 Worker，重启 API、Web 和 Worker | 排期恢复后仅发布一次；草稿、图片、任务和幂等身份保留 |
+| 数据库备份 | 实际 pg_dump、gzip、psql | 备份完整性校验通过，成功还原到独立空库 |
+
+## 覆盖内容
+
+- 读取：过滤、排序、候选去重、高级查询语法、并发缓存合并、失败冷却、强制刷新限流、过期快照、预算不足降级。
+- 预算：整数微美元、并发原子预留、跨进程最新上限、月界、在途与未知敞口、未尝试步骤释放、70% 缓存延长和巡检降频、100% 阻断收费调用。
+- 发布：URL 计费确认与拆链、加权字符、幂等冲突、响应丢失后复用请求、主帖与回复部分成功、未知结果不重发、进行中账号凭据快照及并发账号切换。
+- 媒体：最多四图、真实 MIME/文件结构/完整解码、尺寸与体积上限、损坏 PNG CRC、ALT 版本、顺序、引用保护、跨模式和失效附件。
+- 草稿与专题：保存、恢复、删除、编辑、启停、周期持久化和最近成功巡检时间。
+- 排期：创建、取消、延迟执行、重启恢复、队列故障后重新投递、配置/预算阻塞恢复、有界安全重试、不重复主帖。
+- 认证与凭据：登录失败次数、会话签名与撤销、Cookie 属性、跨站收费 GET 防护、代理白名单、AES-GCM 随机性与篡改、掩码响应、清除停用、Mock 不伪造验证成功。
+- 界面：五个导航页面、手机抽屉与无横向溢出、桌面双栏、表单错误、图片排序、ALT 保存失败阻止提交并明确重试。
+
+生产 HTTPS 验证使用本次生成的临时测试 CA，客户端显式信任该 CA，未关闭 TLS 证书校验。还验证了 HTTP 308 跳转、Secure/HttpOnly/SameSite Cookie、上传/预览响应保护、凭据全流程和退出撤销。
+
+本机 HTTPS 缓存查询样本：100 次请求、并发 10，全部命中缓存，p50 18.8 ms、p95 37.9 ms。该结果包含 Nginx、Next.js、API、Redis/PostgreSQL 的本机链路，不代表远程网络或供应商响应时间的保证。
+
+## 复现命令
+
+```sh
+pnpm install --frozen-lockfile
+pnpm db:generate
+pnpm infra:up
+pnpm db:migrate
+pnpm typecheck
+pnpm build:web
+pnpm test
+pnpm test:integration
+pnpm smoke
+pnpm test:e2e
+pnpm audit --audit-level high
+```
+
+持久化 HTTP 冒烟设置 `SMOKE_STORAGE_MODE=persistent` 后再次运行 `pnpm smoke`。PowerShell 使用 `$env:SMOKE_STORAGE_MODE='persistent'`；Linux 可运行 `SMOKE_STORAGE_MODE=persistent pnpm smoke`。
+
+集成测试使用独立随机 PostgreSQL schema 与 Redis 命名空间，只清理本次测试数据；不要指向生产数据库。浏览器测试自行启动 3100/4100 端口的 Mock 服务，图片写入忽略目录 `test-results/media`。需要这两个端口空闲。Windows 默认使用已安装的 Chrome；其他环境先执行 `pnpm exec playwright install --with-deps chromium`。
+
+生产编排按 [部署说明](deployment.md) 在隔离项目启动，再运行 `node scripts/production-smoke.mjs`。必须显式设置 `TEST_ALLOW_DISPOSABLE_DATA=true`，并提供 `TEST_BASE_URL`、`TEST_LOGIN_FILE`（JSON：`username`、`password`）。自建测试 CA 通过 `TEST_CA_FILE` 指定，HTTP 跳转通过 `TEST_HTTP_BASE_URL` 验证。该脚本会覆盖并清除测试实例的读取凭据，创建草稿、图片和发布记录，只用于可丢弃的 Mock 实例。
+
+`TEST_RESULT_FILE` 可保存无凭据的任务身份；重启服务后，设置 `TEST_RECHECK_FILE` 指向该文件再次运行，核对数据持久化、排期不重复及缓存并发。验证 Worker 恢复时，可先停 Worker，待脚本打印排期已保存后再启动。
+
+## 本次修复的回归
+
+测试与审查中修复了代理 Host 与空 DELETE 处理、媒体响应头保留、损坏图片、上传超时、未知费用敞口、媒体引用竞态、进行中账号切换、专题按钮重叠，以及 Docker Web 工作目录和构建环境等问题。
+
+依赖审计后将 Sharp 更新至 0.35.6，并将 Prisma 使用的 Effect 3 依赖固定到含补丁的 3.22.1；重新执行媒体和数据库回归。相关公告：[Sharp](https://github.com/advisories/GHSA-wq5f-xc86-pv6w)、[Effect](https://github.com/advisories/GHSA-7589-6fvf-x4pw)。
+
+## 未验证的外部条件
+
+真实上游的权限、费率、媒体上传及最终发帖结果仍需真实账号小额联调。未连接远程 VPS 或实际域名，也未执行 Let's Encrypt 公网签发/续签。
+
+GitHub Actions 工作流已包含安装、审计、迁移、类型、构建、单元、集成、冒烟和浏览器测试。远端运行受 GitHub 账户付款/消费额度问题阻止，不能将其标记为 CI 已通过；本地 Windows 与 Linux 容器验证用于提供当前证据。
+
+测试覆盖上述路径，不代表不存在缺陷。结果未知的外部写入需人工核对，保留预算敞口直到供应商账单确认。

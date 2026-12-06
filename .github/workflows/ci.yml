@@ -39,12 +39,16 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm audit --audit-level high
       - run: pnpm db:generate
       - run: pnpm db:migrate
       - run: pnpm typecheck
+      - run: pnpm build:web
       - run: pnpm test
       - run: pnpm test:integration
       - run: pnpm smoke
       - run: pnpm smoke
         env:
           SMOKE_STORAGE_MODE: persistent
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e

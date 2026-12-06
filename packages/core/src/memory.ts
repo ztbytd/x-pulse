@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { assertMicros, DomainError } from './errors.js';
-import type { BudgetSummary, CacheStore, KeywordStore, LedgerStore, Mode, PublishTask, Reservation, Snapshot, SnapshotStore, TaskStore, UsageRecord, WatchedKeyword } from './types.js';
+import type { BudgetSummary, CacheStore, KeywordInput, KeywordStore, LedgerStore, Mode, PublishTask, Reservation, Snapshot, SnapshotStore, TaskStore, UsageRecord, WatchedKeyword } from './types.js';
 
 export class MemoryCache implements CacheStore {
   private readonly values = new Map<string, { value: unknown; expiresAt: number }>();
@@ -58,18 +58,21 @@ export class MemoryLedger implements LedgerStore {
 
   async settle(id: string, input: Parameters<LedgerStore['settle']>[1]): Promise<void> {
     assertMicros(input.costMicros, 'costMicros');
+    assertMicros(input.unusedMicros ?? 0, 'unusedMicros');
     const entry = this.entries.get(id);
     if (!entry) throw new DomainError('RESERVATION_NOT_FOUND', 404, 'Reservation was not found');
     if (!Number.isSafeInteger(input.itemsCount) || input.itemsCount < 0) throw new DomainError('INVALID_ITEM_COUNT', 422, 'itemsCount must be a non-negative safe integer');
-    if (input.costMicros > entry.reservedMicros || (input.status === 'released' && input.costMicros !== 0)) {
+    const unusedMicros = input.unusedMicros ?? 0;
+    const exposedMicros = entry.reservedMicros - unusedMicros;
+    if (unusedMicros > entry.reservedMicros || (input.status !== 'uncertain' && unusedMicros !== 0) || input.costMicros > exposedMicros || (input.status === 'released' && input.costMicros !== 0)) {
       throw new DomainError('INVALID_SETTLEMENT', 422, 'Settlement must fit its reservation; released reservations must have zero cost');
     }
-    const costMicros = input.status === 'released' ? 0 : input.status === 'uncertain' ? Math.max(entry.reservedMicros, input.costMicros) : input.costMicros;
+    const costMicros = input.status === 'released' ? 0 : input.status === 'uncertain' ? exposedMicros : input.costMicros;
     if (entry.status !== 'reserved') {
       if (entry.status === input.status && entry.costMicros === costMicros && entry.itemsCount === input.itemsCount && entry.httpStatus === input.httpStatus) return;
       throw new DomainError('SETTLEMENT_CONFLICT', 409, 'Reservation was already settled');
     }
-    Object.assign(entry, { ...input, costMicros });
+    Object.assign(entry, { status: input.status, itemsCount: input.itemsCount, httpStatus: input.httpStatus, costMicros });
   }
 
   async recordCacheHit(month: string, createdAt: string): Promise<void> {
@@ -121,15 +124,30 @@ export class MemoryTasks implements TaskStore {
 
 export class MemoryKeywords implements KeywordStore {
   private readonly values = new Map<string, WatchedKeyword>();
-  async list() { return structuredClone([...this.values.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }
-  async create(input: Omit<WatchedKeyword, 'id' | 'createdAt'>) {
+  async list(mode: Mode = 'mock') { return structuredClone([...this.values.values()].filter(row => row.mode === mode).sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }
+  async create(input: KeywordInput, mode: Mode = 'mock') {
     const keyword = input.keyword.trim();
     const lang = input.lang.trim().toLowerCase();
-    const existing = [...this.values.values()].find((item) => item.keyword === keyword && item.lang === lang);
+    const existing = [...this.values.values()].find((item) => item.mode === mode && item.keyword === keyword && item.lang === lang);
     if (existing) throw new DomainError('KEYWORD_EXISTS', 409, 'This keyword and language are already monitored');
-    const item = { ...input, keyword, lang, id: randomUUID(), createdAt: new Date().toISOString() };
+    const item = { ...input, keyword, lang, mode, lastFetchedAt: null, id: randomUUID(), createdAt: new Date().toISOString() };
     this.values.set(item.id, item);
     return structuredClone(item);
   }
-  async delete(id: string) { return this.values.delete(id); }
+  async update(id: string, input: Partial<KeywordInput>, mode: Mode = 'mock') {
+    const existing = this.values.get(id);
+    if (!existing || existing.mode !== mode) return null;
+    const row = { ...existing, ...input, keyword: (input.keyword ?? existing.keyword).trim(), lang: (input.lang ?? existing.lang).trim().toLowerCase() };
+    if ([...this.values.values()].some(other => other.id !== id && other.mode === mode && other.keyword === row.keyword && other.lang === row.lang)) throw new DomainError('KEYWORD_EXISTS', 409, 'This keyword and language are already monitored');
+    this.values.set(id, row);
+    return structuredClone(row);
+  }
+  async markFetched(id: string, fetchedAt: string, mode: Mode = 'mock') {
+    const existing = this.values.get(id);
+    if (existing?.mode === mode) existing.lastFetchedAt = fetchedAt;
+  }
+  async delete(id: string, mode: Mode = 'mock') {
+    if (this.values.get(id)?.mode !== mode) return false;
+    return this.values.delete(id);
+  }
 }

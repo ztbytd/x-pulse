@@ -1,0 +1,44 @@
+'use client';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
+import { Activity, Flame, Radar, PenLine, Wallet, Settings, LogOut, Menu, X, Plus, RefreshCw, ChevronRight, ShieldCheck } from 'lucide-react';
+import { api, post, errorMessage } from '../lib/api';
+import type { Session, BillingSummary } from '../lib/types';
+import { usd } from '../lib/format';
+import { Loading, ErrorNotice } from './ui';
+const navigation = [{ href: '/hot', name: '热门榜单', icon: Flame }, { href: '/search', name: '关键词雷达', icon: Radar }, { href: '/compose', name: '发帖工作台', icon: PenLine }, { href: '/billing', name: '费用与配额', icon: Wallet }, { href: '/settings', name: '系统设置', icon: Settings }];
+export function WorkspaceShell({ children }: {
+    children: ReactNode;
+}) {
+    const pathname = usePathname(), router = useRouter(), client = useQueryClient();
+    const [open, setOpen] = useState(false);
+    const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session>('/auth/session') });
+    const billing = useQuery({ queryKey: ['billing', 'current'], queryFn: () => api<BillingSummary>('/billing/summary'), enabled: session.data?.authenticated === true });
+    const logout = useMutation({ mutationFn: () => post('/auth/logout', {}), onSuccess: () => { client.clear(); router.replace('/login'); } });
+    useEffect(() => { if (session.data && !session.data.authenticated)
+        router.replace('/login'); }, [session.data, router]);
+    useEffect(() => { setOpen(false); }, [pathname]);
+    if (session.isPending)
+        return <Loading label="正在连接工作台…"/>;
+    if (session.error)
+        return <main className="standalone-error"><ErrorNotice message={errorMessage(session.error)} retry={() => void session.refetch()}/></main>;
+    if (!session.data?.authenticated)
+        return <Loading label="正在打开登录页…"/>;
+    const current = navigation.find(item => pathname.startsWith(item.href));
+    return <div className="app-shell">
+ {open && <button className="sidebar-backdrop" aria-label="关闭导航" onClick={() => setOpen(false)}/>}
+ <aside className={`sidebar ${open ? 'is-open' : ''}`}>
+  <Link href="/hot" className="brand"><span className="brand-mark"><Activity size={24}/></span><span>X-Pulse<span className="brand-subtitle">洞察 · 创作 · 发布</span></span></Link>
+  <div className="nav-label">工作空间</div>
+  <nav className="navigation" aria-label="主导航">{navigation.map(({ href, name, icon: Icon }) => <Link key={href} className={`nav-item ${pathname.startsWith(href) ? 'active' : ''}`} href={href}><Icon size={19}/><span>{name}</span>{pathname.startsWith(href) && <span className="active-indicator"/>}</Link>)}</nav>
+  <div className="sidebar-bottom">
+   <div className="budget-mini"><div className="budget-mini-title"><Wallet size={16}/><span>本月预算</span><Link href="/billing" aria-label="查看本月预算"><ChevronRight size={16}/></Link></div><div className="budget-mini-value">{billing.data ? usd(billing.data.estimatedCostUsd) : '—'}<span>/ {billing.data ? usd(billing.data.budgetMicros / 1e6) : '—'}</span></div><div className="progress-track"><div className={`progress-fill ${billing.data?.watermark ?? ''}`} style={{ width: `${Math.min(100, billing.data?.usedPercent ?? 0)}%` }}/></div><p>{billing.data ? `剩余 ${usd(billing.data.remainingMicros / 1e6)}` : '正在读取预算'}</p></div>
+   <div className="environment-pill"><ShieldCheck size={15}/>{session.data.mode === 'mock' ? '演示模式 · 零上游费用' : '真实模式'}</div>
+   <div className="user-block"><span className="user-avatar">{(session.data.user?.username ?? 'A')[0]?.toUpperCase()}</span><div><strong>{session.data.user?.username ?? '管理员'}</strong><span>管理员</span></div><button className="icon-button" aria-label="退出登录" title="退出登录" onClick={() => logout.mutate()} disabled={logout.isPending}><LogOut size={18}/></button></div>
+  </div>
+ </aside>
+ <div className="workspace-main"><header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-menu" aria-label={open ? '关闭导航' : '打开导航'} onClick={() => setOpen(!open)}>{open ? <X size={20}/> : <Menu size={20}/>}</button><span>工作台</span><ChevronRight size={14}/><strong>{current?.name ?? '概览'}</strong></div><div className="topbar-actions"><span className="topbar-mode">{session.data.mode === 'mock' ? 'MOCK' : 'LIVE'}</span><button className="icon-button" aria-label="刷新页面数据" title="刷新当前数据" onClick={() => void client.invalidateQueries({ predicate: q => q.queryKey[0] !== 'session' })}><RefreshCw size={18}/></button><Link href="/compose" className="button button-primary button-small"><Plus size={16}/>新建发帖</Link></div></header><main className="page-content">{logout.error && <ErrorNotice message={errorMessage(logout.error)}/>} {children}</main><footer className="workspace-footer"><span>X-Pulse 工作台</span><span>让每一次发布，都有据可循。</span></footer></div>
+ </div>;
+}

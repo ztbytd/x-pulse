@@ -29,8 +29,19 @@ enum PublishStatus {
   partial
 }
 
+enum ScheduleStatus {
+  scheduled
+  running
+  completed
+  failed
+  cancelled
+  uncertain
+  blocked
+}
+
 model WatchedKeyword {
   id              String   @id @default(uuid()) @db.Uuid
+  mode            String   @default("mock") @db.VarChar(4)
   keyword         String   @db.VarChar(500)
   minLikes        Int      @default(100) @map("min_likes")
   lang            String   @default("") @db.VarChar(20)
@@ -39,7 +50,7 @@ model WatchedKeyword {
   lastFetchedAt   DateTime? @map("last_fetched_at") @db.Timestamptz(3)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  @@unique([keyword, lang])
+  @@unique([mode, keyword, lang])
   @@map("watched_keywords")
 }
 
@@ -55,12 +66,52 @@ model PostSnapshot {
 
 model BookmarkedPost {
   id           String   @id @default(uuid()) @db.Uuid
-  tweetId      String   @unique @map("tweet_id")
+  mode         String   @default("mock") @db.VarChar(4)
+  tweetId      String   @map("tweet_id")
   snapshotData Json     @map("snapshot_data")
   note         String   @default("")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  @@unique([mode, tweetId])
+  @@index([mode, createdAt(sort: Desc)])
   @@map("bookmarked_posts")
+}
+
+model Draft {
+  id              String   @id @default(uuid()) @db.Uuid
+  mode            String   @db.VarChar(4)
+  content         String
+  allowUrl        Boolean  @default(false) @map("allow_url")
+  splitUrlToReply  Boolean  @default(false) @map("split_url_to_reply")
+  mediaIds        Json     @default("[]") @map("media_ids")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([mode, updatedAt(sort: Desc)])
+  @@map("drafts")
+}
+
+model ScheduledPost {
+  id              String         @id @db.Uuid
+  mode            String         @db.VarChar(4)
+  content         String
+  allowUrl        Boolean        @default(false) @map("allow_url")
+  splitUrlToReply  Boolean        @default(false) @map("split_url_to_reply")
+  mediaIds        Json           @default("[]") @map("media_ids")
+  mediaVersions   Json           @default("[]") @map("media_versions")
+  idempotencyKey  String         @unique @map("idempotency_key")
+  requestHash     String         @map("request_hash")
+  scheduledAt     DateTime       @map("scheduled_at") @db.Timestamptz(3)
+  status          ScheduleStatus @default(scheduled)
+  attempts        Int            @default(0)
+  nextAttemptAt   DateTime?      @map("next_attempt_at") @db.Timestamptz(3)
+  publishedTaskId String?        @map("published_task_id") @db.Uuid
+  error           String?
+  createdAt       DateTime       @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime       @map("updated_at") @db.Timestamptz(3)
+
+  @@index([mode, status, scheduledAt])
+  @@map("scheduled_posts")
 }
 
 model PublishTask {

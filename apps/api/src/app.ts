@@ -1,5 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
-import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import Fastify, { type FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import {
   DomainError,
@@ -10,7 +9,25 @@ import {
   type TaskStore,
   type Mode,
   type FeedQuery,
+  MemoryCache,
+  type CacheStore,
+  type MediaStore,
 } from '@x-pulse/core';
+import type { SchedulerService } from '@x-pulse/scheduler';
+import { registerAuth, type AuthConfig } from './auth.js';
+import { registerProductRoutes, type ProductRouteOptions } from './product-routes.js';
+import { registerMediaRoutes } from './media-routes.js';
+import { registerScheduleRoutes } from './schedule-routes.js';
+import { registerCredentialRoutes, type CredentialRouteOptions } from './credential-routes.js';
+
+export interface RuntimeSettings {
+  storageMode: 'memory' | 'persistent';
+  cacheTtlSeconds: number;
+  monthlyBudgetUsd: number;
+  defaultWoeid: number;
+  credentialsConfigured: { twitterapi_io: boolean; x_official: boolean };
+  pricing: { textCostMicros: number; urlCostMicros: number; readPageCostMicros: number; mediaUploadCostMicros?: number; mediaMetadataCostMicros?: number; readConnectionCostMicros?: number; xConnectionCostMicros?: number };
+}
 
 export interface AppOptions {
   feed: FeedService;
@@ -21,6 +38,13 @@ export interface AppOptions {
   mode: Mode;
   adminToken?: string;
   logger?: boolean;
+  auth?: AuthConfig;
+  authCache?: CacheStore;
+  settings?: RuntimeSettings;
+  product?: ProductRouteOptions;
+  media?: MediaStore;
+  scheduler?: SchedulerService;
+  credentials?: CredentialRouteOptions;
 }
 
 const queryBoolean = z.enum(['true', 'false']).transform((value) => value === 'true');
@@ -48,12 +72,13 @@ const keywordBody = z.object({
   isActive: z.boolean().default(true),
 }).strict();
 const publishBody = z.object({
-  content: z.string().min(1).max(10_000),
+  content: z.string().max(10_000),
   idempotencyKey: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/),
   allowUrl: z.boolean().default(false),
   splitUrlToReply: z.boolean().default(false),
   scheduledAt: z.string().datetime({ offset: true }).optional(),
-  mediaIds: z.array(z.string().min(1)).max(4).optional(),
+  mediaIds: z.array(z.string().uuid()).max(4).optional(),
+  mediaVersions: z.array(z.number().int().positive()).max(4).optional(),
 }).strict();
 
 function parse<T extends z.ZodType>(schema: T, value: unknown): z.output<T> {
@@ -74,21 +99,8 @@ export function buildApp(options: AppOptions) {
     logger: options.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie'] } : false,
     trustProxy: false,
   });
-  const tokenDigest = options.adminToken ? createHash('sha256').update(options.adminToken).digest() : null;
   const refreshWindows = new Map<string, { startedAt: number; count: number }>();
-
-  app.addHook('onRequest', async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!request.url.startsWith('/api/')) return;
-    reply.header('Cache-Control', 'no-store');
-    if (!tokenDigest) return;
-    const header = request.headers.authorization;
-    const match = typeof header === 'string' ? /^Bearer ([^\s]+)$/.exec(header) : null;
-    const suppliedDigest = createHash('sha256').update(match?.[1] ?? '').digest();
-    if (!match || !timingSafeEqual(tokenDigest, suppliedDigest)) {
-      reply.header('WWW-Authenticate', 'Bearer');
-      await reply.code(401).send({ error: { code: 'UNAUTHORIZED', message: '需要有效的管理员凭据' } });
-    }
-  });
+  registerAuth(app, { config: options.auth, cache: options.authCache ?? new MemoryCache(), mode: options.mode, adminToken: options.adminToken });
 
   function limitRefresh(request: FastifyRequest, force: boolean) {
     if (!force) return;
@@ -110,7 +122,7 @@ export function buildApp(options: AppOptions) {
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof DomainError) {
-      if (error.statusCode === 429) reply.header('Retry-After', '60');
+      if (error.statusCode === 429 && !reply.hasHeader('Retry-After')) reply.header('Retry-After', '60');
       return reply.code(error.statusCode).send({ error: { code: error.code, message: error.message } });
     }
     const statusCode = typeof error === 'object' && error !== null && 'statusCode' in error ? Number(error.statusCode) : 500;
@@ -122,6 +134,31 @@ export function buildApp(options: AppOptions) {
   });
 
   app.get('/health', async () => ({ status: 'ok', service: 'x-pulse-api', mode: options.mode }));
+  if (options.product) registerProductRoutes(app, options.product);
+  if (options.media) registerMediaRoutes(app, { media: options.media, mode: options.mode });
+  if (options.scheduler) registerScheduleRoutes(app, { service: options.scheduler, mode: options.mode });
+  if (options.credentials) registerCredentialRoutes(app, options.credentials);
+
+  app.get('/api/v1/settings', async () => {
+    const settings = options.settings ?? {
+      storageMode: 'memory', cacheTtlSeconds: options.feed.cacheTtlSeconds,
+      monthlyBudgetUsd: options.budget.monthlyLimitMicros / 1_000_000, defaultWoeid: 1,
+      credentialsConfigured: { twitterapi_io: false, x_official: false },
+      pricing: { textCostMicros: 0, urlCostMicros: 0, readPageCostMicros: 0 },
+    };
+    const preferences = options.product ? await options.product.preferences.get(options.mode) : null;
+    const credentialStatuses = options.credentials ? await options.credentials.vault.statuses() : undefined;
+    return {
+      ...settings, mode: options.mode,
+      ...(credentialStatuses ? { credentialsConfigured: { twitterapi_io: credentialStatuses.twitterapi_io.configured, x_official: credentialStatuses.x_official.configured }, masterKeyConfigured: options.credentials!.vault.masterKeyConfigured } : {}),
+      cacheTtlSeconds: options.feed.cacheTtlSeconds,
+      monthlyBudgetUsd: options.budget.monthlyLimitMicros / 1_000_000,
+      defaultWoeid: preferences?.defaultWoeid ?? settings.defaultWoeid,
+      capabilities: { media: Boolean(options.media), scheduling: Boolean(options.scheduler), drafts: Boolean(options.product), bookmarks: Boolean(options.product), polling: Boolean(options.scheduler) },
+      auth: { demoAvailable: options.auth?.demoAvailable ?? false, cookieSecure: options.auth?.secureCookies ?? false },
+      preferencesScope: options.settings?.storageMode === 'persistent' ? 'shared-database' : 'single-process',
+    };
+  });
 
   app.get('/api/v1/hot/posts', async (request) => {
     const query = parse(hotQuery, request.query);
@@ -142,29 +179,40 @@ export function buildApp(options: AppOptions) {
     return options.feed.getTrends(query.woeid, query.forceRefresh);
   });
 
-  app.get('/api/v1/keywords', async () => ({ keywords: await options.keywords.list(), pollingEnabled: false }));
+  app.get('/api/v1/keywords', async () => ({ keywords: await options.keywords.list(options.mode), pollingEnabled: Boolean(options.scheduler) }));
   app.post('/api/v1/keywords', async (request, reply) => {
     const body = parse(keywordBody, request.body);
-    const keyword = await options.keywords.create(body);
-    return reply.code(201).send({ keyword, pollingEnabled: false });
+    const keyword = await options.keywords.create(body, options.mode);
+    return reply.code(201).send({ keyword, pollingEnabled: Boolean(options.scheduler) });
+  });
+  app.put('/api/v1/keywords/:id', async request => {
+    const { id } = parse(z.object({ id: z.string().uuid() }), request.params);
+    const body = parse(keywordBody.partial().refine(value => Object.keys(value).length > 0), request.body);
+    const keyword = await options.keywords.update(id, body, options.mode);
+    if (!keyword) throw new DomainError('NOT_FOUND', 404, '监控关键词不存在');
+    return { keyword, pollingEnabled: Boolean(options.scheduler) };
   });
   app.delete('/api/v1/keywords/:id', async (request, reply) => {
     const { id } = parse(z.object({ id: z.string().uuid() }), request.params);
-    if (!await options.keywords.delete(id)) throw new DomainError('NOT_FOUND', 404, '监控关键词不存在');
+    if (!await options.keywords.delete(id, options.mode)) throw new DomainError('NOT_FOUND', 404, '监控关键词不存在');
     return reply.code(204).send();
   });
 
   app.post('/api/v1/posts/publish', async (request, reply) => {
     const body = parse(publishBody, request.body);
-    if (body.scheduledAt || (body.mediaIds?.length ?? 0) > 0) {
-      throw new DomainError('NOT_IMPLEMENTED', 501, '当前阶段支持立即发布文本，定时任务和媒体上传将在后续阶段接入');
+    if (body.scheduledAt && options.scheduler) {
+      const result = await options.scheduler.schedule({ ...body, scheduledAt: body.scheduledAt });
+      return reply.code(201).send({ ...result, mode: options.mode });
     }
-    const task = await options.publish.publish({ content: body.content, idempotencyKey: body.idempotencyKey, allowUrl: body.allowUrl, splitUrlToReply: body.splitUrlToReply });
+    if (body.scheduledAt || ((body.mediaIds?.length ?? 0) > 0 && !options.media)) {
+      throw new DomainError('NOT_IMPLEMENTED', 501, '此服务实例未配置调度或媒体存储。');
+    }
+    const task = await options.publish.publish({ content: body.content, idempotencyKey: body.idempotencyKey, allowUrl: body.allowUrl, splitUrlToReply: body.splitUrlToReply, mediaIds: body.mediaIds, mediaVersions: body.mediaVersions });
     return reply.code(task.status === 'published' ? 200 : 202).send({ task, mode: options.mode });
   });
   app.get('/api/v1/posts/tasks', async () => ({ tasks: await options.tasks.list(options.mode), mode: options.mode }));
-  app.post('/api/v1/media/upload', async () => {
-    throw new DomainError('NOT_IMPLEMENTED', 501, '媒体上传将在后续阶段接入');
+  if (!options.media) app.post('/api/v1/media/upload', async () => {
+    throw new DomainError('NOT_IMPLEMENTED', 501, '此服务实例未配置媒体存储。');
   });
 
   app.get('/api/v1/billing/summary', async (request) => {
@@ -205,9 +253,9 @@ export function buildApp(options: AppOptions) {
     const { month } = parse(monthQuery, request.query);
     return { records: await options.budget.records(month), mode: options.mode };
   });
-  app.post('/api/v1/settings/test-connection', async (request) => {
+  if (!options.credentials) app.post('/api/v1/settings/test-connection', async (request) => {
     const body = parse(z.object({ provider: z.enum(['twitterapi_io', 'x_official']) }).strict(), request.body);
-    if (options.mode === 'live') throw new DomainError('NOT_IMPLEMENTED', 501, '真实接口连通性检测尚未接入');
+    if (options.mode === 'live') throw new DomainError('NOT_IMPLEMENTED', 501, '此服务实例未配置连接测试服务。');
     return { provider: body.provider, mode: 'mock', connected: false, message: '当前使用本地 Mock，未验证真实凭据' };
   });
 

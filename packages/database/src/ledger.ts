@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { BudgetSummary, LedgerStore, Reservation, UsageRecord } from '@x-pulse/core';
+import { validatePreferences, type BudgetSummary, type LedgerStore, type Reservation, type UsageRecord } from '@x-pulse/core';
 import { PrismaClient, type Prisma } from './generated/prisma/client.js';
 
 function nonnegativeInteger(value: number, name: string): void {
@@ -17,7 +17,7 @@ function toRecord(row: Prisma.ApiUsageLogGetPayload<object>): UsageRecord {
 }
 
 export class PrismaLedger implements LedgerStore {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient, private readonly options: { preferencesKeyPrefix?: string } = {}) {}
 
   async reserve(input: Reservation): Promise<boolean> {
     nonnegativeInteger(input.amountMicros, 'amountMicros');
@@ -26,6 +26,17 @@ export class PrismaLedger implements LedgerStore {
       // All reservations for one accounting month take the same transaction lock.
       // Settlement cannot increase the amount already held by a reservation.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.month}, 0))`;
+      let limitMicros = input.limitMicros;
+      if (input.mode) {
+        const key = `${this.options.preferencesKeyPrefix ?? 'preferences:'}${input.mode}`;
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        const preferences = await tx.systemSetting.findUnique({ where: { key } });
+        if (preferences) {
+          if (preferences.isSecret) throw new Error('Budget preferences cannot be secret');
+          const saved = validatePreferences(JSON.parse(preferences.valueEncrypted));
+          limitMicros = Math.round(saved.monthlyBudgetUsd * 1_000_000);
+        }
+      }
       const existing = await tx.apiUsageLog.findUnique({ where: { id: input.id } });
       if (existing) {
         if (existing.month !== input.month || existing.reservedMicros !== BigInt(input.amountMicros)
@@ -44,7 +55,7 @@ export class PrismaLedger implements LedgerStore {
       const occupied = balances.reduce((total, balance) => total + (
         balance.status === 'reserved' ? balance._sum.reservedMicros ?? 0n : balance._sum.costMicros ?? 0n
       ), 0n);
-      if (input.amountMicros > 0 && occupied + BigInt(input.amountMicros) > BigInt(input.limitMicros)) return false;
+      if (input.amountMicros > 0 && occupied + BigInt(input.amountMicros) > BigInt(limitMicros)) return false;
       await tx.apiUsageLog.create({ data: {
         id: input.id, month: input.month, kind: input.kind, provider: input.provider,
         operationKey: input.operationKey, reservedMicros: BigInt(input.amountMicros),
@@ -57,12 +68,16 @@ export class PrismaLedger implements LedgerStore {
   async settle(id: string, input: Parameters<LedgerStore['settle']>[1]): Promise<void> {
     nonnegativeInteger(input.costMicros, 'costMicros');
     nonnegativeInteger(input.itemsCount, 'itemsCount');
+    nonnegativeInteger(input.unusedMicros ?? 0, 'unusedMicros');
     // updateMany gives the state transition a compare-and-swap condition; two
     // workers cannot independently turn the same reservation into different costs.
     const reservation = await this.prisma.apiUsageLog.findUniqueOrThrow({ where: { id } });
+    const unused = BigInt(input.unusedMicros ?? 0);
+    if (unused > reservation.reservedMicros || (input.status !== 'uncertain' && unused !== 0n)) throw new RangeError('Unused cost is valid only for an uncertain reservation and must fit its reserved maximum');
+    const exposed = reservation.reservedMicros - unused;
     const cost = input.status === 'released' ? 0n
-      : input.status === 'uncertain' ? reservation.reservedMicros : BigInt(input.costMicros);
-    if (BigInt(input.costMicros) > reservation.reservedMicros) {
+      : input.status === 'uncertain' ? exposed : BigInt(input.costMicros);
+    if (BigInt(input.costMicros) > exposed) {
       throw new RangeError('Settlement exceeds the reserved maximum cost');
     }
     if (input.status === 'released' && input.costMicros !== 0) throw new RangeError('Released reservation must have zero cost');

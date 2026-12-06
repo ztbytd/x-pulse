@@ -12,6 +12,8 @@ build/
 .cache/
 *.tsbuildinfo
 coverage/
+test-results/
+playwright-report/
 
 # Local credentials and configuration
 .env
