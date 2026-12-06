@@ -7,9 +7,11 @@
 | 验证层 | 环境 | 结果 |
 | --- | --- | --- |
 | 类型与构建 | Windows、Node.js 24.21、pnpm 11.25、TypeScript 5.9 | 全工作区类型检查、API 构建、Next.js 生产构建通过 |
-| 单元与 HTTP 契约 | Windows 与 Linux 容器，Vitest，17 个文件 | 两种环境均 150 项通过 |
+| 单元与 HTTP 契约 | Windows 与 Linux 容器，Vitest，18 个文件 | 两种环境均 174 项通过 |
 | 持久化集成 | Windows 与 Linux 容器，实际 PostgreSQL 16、Redis 7、BullMQ，4 个文件 | 两种环境均 22 项通过 |
 | 浏览器工作流 | Playwright、Chrome，生产构建 | 14 项通过 |
+| 共享主机子路径 | `/x-pulse` 构建，Cookie/API/资源/图片/导航 | 1 项完整浏览器流程通过 |
+| 阿里云公网验收 | 显式管理员、真实 HTTPS、Mock 持久化 | 11 项检查通过 |
 | HTTP 冒烟 | 独立临时 API | 内存与持久化模式均通过 |
 | 依赖审计 | 完整依赖与开发依赖 | 已知漏洞 0 项 |
 | 容器构建 | Linux Debian、Node.js 24 | 冻结锁文件安装、Prisma 生成、API/Web 生产构建通过 |
@@ -64,8 +66,8 @@ pnpm audit --audit-level high
 
 ## 未验证的外部条件
 
-真实上游的权限、费率、媒体上传及最终发帖结果仍需真实账号小额联调。未连接远程 VPS 或实际域名，也未执行 Let's Encrypt 公网签发/续签。
+真实上游的权限、费率、媒体上传及最终发帖结果仍需真实账号小额联调。已连接阿里云 VPS，复用既有 Caddy HTTPS 入口上线 `/x-pulse/`；没有创建新的域名或证书签发流程。线上版本与验收结果见 [阿里云部署记录](aliyun-deployment.md)。
 
-GitHub Actions 工作流已包含安装、审计、迁移、类型、构建、单元、集成、冒烟和浏览器测试。远端运行受 GitHub 账户付款/消费额度问题阻止，不能将其标记为 CI 已通过；本地 Windows 与 Linux 容器验证用于提供当前证据。
+GitHub Actions 工作流已包含安装、审计、迁移、类型、构建、单元、集成、冒烟和浏览器测试。远端运行受 GitHub 账户付款/消费额度问题阻止，不能将其标记为 CI 已通过。按用户选择，此次使用本地 Windows/Linux 验证、固定提交构建、SSH 上传、SHA-256 与公网浏览器验收发布，不依赖 GitHub Actions。
 
 测试覆盖上述路径，不代表不存在缺陷。结果未知的外部写入需人工核对，保留预算敞口直到供应商账单确认。
