@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Settings as SettingsIcon, KeyRound, ShieldCheck, Database, Globe2, Save, CheckCircle2, Server, Link as LinkIcon, SlidersHorizontal, Info, Trash2 } from 'lucide-react';
+import { KeyRound, ShieldCheck, Database, Globe2, Save, CheckCircle2, Server, Link as LinkIcon, SlidersHorizontal, Info, Trash2 } from 'lucide-react';
 import { api, post, errorMessage } from '../../../lib/api';
 import type { CredentialOverview, CredentialProvider, CredentialStatus, Preferences, Settings } from '../../../lib/types';
 import { usd } from '../../../lib/format';
@@ -90,7 +90,7 @@ export default function SettingsPage() {
   function submit(event: FormEvent) { event.preventDefault(); if (!/^\d+$/.test(woeid) || Number(woeid) < 1 || Number(woeid) > 2147483647) { setNotice({ error: true, message: '请输入有效的地区 WOEID。' }); return; } save.mutate(); }
 
   return <>
-    <PageHeading eyebrow="PREFERENCES" title="系统设置" description="管理服务凭据、查询偏好与工作台运行状态。" action={<span className="page-indicator"><SettingsIcon size={16}/>工作台偏好</span>}/>
+    <PageHeading title="系统设置"/>
     {settings.isPending ? <Loading/> : settings.error ? <ErrorNotice message={errorMessage(settings.error)} retry={() => void settings.refetch()}/> : settings.data && <>
       <div className="settings-status"><div className="settings-status-icon"><CheckCircle2 size={25}/></div><div><h2>{settings.data.mode === 'mock' ? '演示工作台已就绪' : '工作台使用真实服务配置'}</h2><p>{settings.data.mode === 'mock' ? '使用合成样例查询与演示发布，上游调用费用为零。' : '保存凭据后即时生效，连接结果需单独验证。'}</p></div><span className="subtle-badge">{settings.data.mode === 'mock' ? 'MOCK' : 'LIVE'}</span></div>
       <div className="settings-grid">

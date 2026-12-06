@@ -1,0 +1,42 @@
+.xpulse-brand {
+  --xpulse-brand-ink: #24294a;
+  --xpulse-brand-fill: #4f4acb;
+  display: inline-flex;
+  align-items: center;
+  gap: 11px;
+  color: var(--xpulse-brand-ink);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+
+.xpulse-brand--dark {
+  --xpulse-brand-ink: #f5f6ff;
+  --xpulse-brand-fill: #6863df;
+}
+
+.xpulse-brand-mark {
+  display: block;
+  width: 40px;
+  height: 40px;
+  flex: none;
+}
+
+.xpulse-brand-tile {
+  fill: var(--xpulse-brand-fill);
+}
+
+.xpulse-brand-letter {
+  fill: #fff;
+}
+
+.xpulse-brand-cut {
+  stroke: var(--xpulse-brand-fill);
+}
+
+.xpulse-brand-name {
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.045em;
+}

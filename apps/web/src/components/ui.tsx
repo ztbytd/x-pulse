@@ -13,15 +13,13 @@ export function Empty({ title, description, action }: {
     description: string;
     action?: ReactNode;
 }) { return <div className="empty-state"><div className="empty-icon"><Inbox size={28}/></div><h3>{title}</h3><p>{description}</p>{action}</div>; }
-export function PageHeading({ eyebrow, title, description, action }: {
-    eyebrow: string;
+export function PageHeading({ title, action }: {
     title: string;
-    description: string;
     action?: ReactNode;
-}) { return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action && <div className="heading-action">{action}</div>}</div>; }
+}) { return <div className="page-heading"><h1>{title}</h1>{action && <div className="heading-action">{action}</div>}</div>; }
 export function StatCard({ label, value, detail, icon }: {
     label: string;
     value: ReactNode;
-    detail: string;
+    detail?: string;
     icon: ReactNode;
-}) { return <div className="stat-card"><div className="stat-head"><span>{label}</span><span className="stat-icon">{icon}</span></div><div className="stat-value">{value}</div><p>{detail}</p></div>; }
+}) { return <div className="stat-card"><div className="stat-head"><span>{label}</span><span className="stat-icon">{icon}</span></div><div className="stat-value">{value}</div>{detail && <p>{detail}</p>}</div>; }

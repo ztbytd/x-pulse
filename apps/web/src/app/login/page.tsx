@@ -2,11 +2,36 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Activity, LockKeyhole, Eye, EyeOff, ShieldCheck, LoaderCircle, Sparkles } from 'lucide-react';
+import { Eye, EyeOff, LoaderCircle } from 'lucide-react';
 import { api, post, errorMessage } from '../../lib/api';
 import type { Session } from '../../lib/types';
-export default function LoginPage() { const router = useRouter(), client = useQueryClient(); const [username, setUsername] = useState('admin'), [password, setPassword] = useState(''), [show, setShow] = useState(false); const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session>('/auth/session') }); const login = useMutation({ mutationFn: (input: {
-        username: string;
-        password: string;
-    }) => post<Session>('/auth/login', input), onSuccess: data => { client.clear(); client.setQueryData(['session'], data); router.replace('/hot'); } }); useEffect(() => { if (session.data?.authenticated)
-    router.replace('/hot'); }, [session.data, router]); function submit(e: FormEvent) { e.preventDefault(); login.mutate({ username, password }); } return <main className="login-page"><section className="login-story"><div className="brand"><span className="brand-mark"><Activity size={26}/></span><span>X-Pulse<span className="brand-subtitle">洞察 · 创作 · 发布</span></span></div><div className="login-story-copy"><span className="eyebrow">YOUR CONTENT, IN FOCUS</span><h1>捕捉讨论的脉搏。<br /><span>让灵感成为内容。</span></h1><p>从发现热点，到记录灵感，再到发布与费用管理。<br />把你的内容工作，放在一个清晰的工作台。</p><div className="login-feature"><span><Activity size={17}/>发现热门信号</span><span><Sparkles size={17}/>连接创作灵感</span><span><ShieldCheck size={17}/>掌握每笔消耗</span></div></div><div className="login-orbit" aria-hidden="true"><div /><div /><div /><Activity size={74}/></div><span className="login-story-footer">X-Pulse · 热门洞察与内容发布平台</span></section><section className="login-form-side"><div className="login-card"><span className="login-lock"><LockKeyhole size={24}/></span><h2>欢迎回来</h2><p>登录你的内容工作空间</p><form onSubmit={submit}><label className="form-field"><span>管理员账号</span><input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" required maxLength={100}/></label><label className="form-field"><span>密码</span><span className="password-field"><input value={password} onChange={e => setPassword(e.target.value)} type={show ? 'text' : 'password'} autoComplete="current-password" required maxLength={256}/><button type="button" className="icon-button" aria-label={show ? '隐藏密码' : '显示密码'} onClick={() => setShow(!show)}>{show ? <EyeOff size={18}/> : <Eye size={18}/>}</button></span></label>{login.error && <div className="login-error" role="alert">{errorMessage(login.error)}</div>}<button className="button button-primary login-submit" disabled={login.isPending || !username || !password}>{login.isPending ? <><LoaderCircle size={17} className="spin"/>正在登录…</> : '登录工作台'}</button></form>{session.data?.demoAvailable && <div className="demo-login"><div><Sparkles size={17}/><strong>本地演示已就绪</strong></div><p>账号 <code>admin</code> · 密码 <code>xpulse-demo</code><br />使用合成数据体验工作流，发布不会发送到 X。</p><button type="button" className="button button-secondary" onClick={() => login.mutate({ username: 'admin', password: 'xpulse-demo' })} disabled={login.isPending}>进入演示工作台</button></div>}{session.error && <div className="login-error" role="alert">{errorMessage(session.error)} <button className="text-button" onClick={() => void session.refetch()}>重新连接</button></div>}<div className="login-security"><ShieldCheck size={15}/>安全会话 · 凭据仅保存在服务端</div></div></section></main>; }
+import { Brand } from '../../components/brand';
+
+export default function LoginPage() {
+  const router = useRouter(), client = useQueryClient();
+  const [username, setUsername] = useState('admin'), [password, setPassword] = useState(''), [show, setShow] = useState(false);
+  const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session>('/auth/session') });
+  const login = useMutation({
+    mutationFn: (input: { username: string; password: string }) => post<Session>('/auth/login', input),
+    onSuccess: data => { client.clear(); client.setQueryData(['session'], data); router.replace('/hot'); },
+  });
+  useEffect(() => { if (session.data?.authenticated) router.replace('/hot'); }, [session.data, router]);
+  function submit(event: FormEvent) { event.preventDefault(); login.mutate({ username, password }); }
+
+  return <main className="login-page login-page-clean">
+    <section className="login-form-side">
+      <div className="login-card">
+        <Brand variant="light" className="login-brand"/>
+        <h1>管理员登录</h1>
+        <form onSubmit={submit}>
+          <label className="form-field"><span>管理员账号</span><input value={username} onChange={event => setUsername(event.target.value)} autoComplete="username" required maxLength={100}/></label>
+          <label className="form-field"><span>密码</span><span className="password-field"><input value={password} onChange={event => setPassword(event.target.value)} type={show ? 'text' : 'password'} autoComplete="current-password" required maxLength={256}/><button type="button" className="icon-button" aria-label={show ? '隐藏密码' : '显示密码'} onClick={() => setShow(!show)}>{show ? <EyeOff size={18}/> : <Eye size={18}/>}</button></span></label>
+          {login.error && <div className="login-error" role="alert">{errorMessage(login.error)}</div>}
+          <button className="button button-primary login-submit" disabled={login.isPending || !username || !password}>{login.isPending ? <><LoaderCircle size={17} className="spin"/>正在登录…</> : '登录工作台'}</button>
+        </form>
+        {session.data?.demoAvailable && <div className="demo-login"><p>演示账号 <code>admin</code> · 密码 <code>xpulse-demo</code><br/>发布不会发送到 X。</p><button type="button" className="button button-secondary" onClick={() => login.mutate({ username: 'admin', password: 'xpulse-demo' })} disabled={login.isPending}>进入演示工作台</button></div>}
+        {session.error && <div className="login-error" role="alert">{errorMessage(session.error)} <button className="text-button" onClick={() => void session.refetch()}>重新连接</button></div>}
+      </div>
+    </section>
+  </main>;
+}

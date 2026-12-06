@@ -3,8 +3,8 @@ import { Providers } from '../components/providers';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: { default: 'X-Pulse · 热门洞察工作台', template: '%s · X-Pulse' },
-  description: '追踪热点、整理灵感与管理内容发布。',
+  title: { default: 'X-Pulse', template: '%s · X-Pulse' },
+  description: 'X 帖子查询与发布管理。',
   robots: { index: false, follow: false },
 };
 

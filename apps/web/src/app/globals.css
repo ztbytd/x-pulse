@@ -25,3 +25,21 @@
 @media(max-width:620px){.media-picker{padding:16px}.media-attachments{gap:10px}.media-attachment>img{height:112px}.media-attachment-controls{padding:5px}.media-attachment-controls .icon-button{min-height:30px;min-width:26px}.media-attachment-controls>span{font-size:.75rem}.media-dropzone>span{font-size:.8125rem}.media-errors{font-size:.875rem}.publish-strategy{padding:0 17px 20px;gap:18px}.schedule-time>input{max-width:none}.schedule-time>span{font-size:.8125rem}.missing-media{margin:0 16px 16px}.topic-edit-dialog{padding:22px}.topic-edit-fields{grid-template-columns:1fr}.topic-edit-fields>.form-field:first-child{grid-column:auto}.topic-status-line{font-size:.8125rem}.preview-media-grid img{height:135px}}
 
 .media-alt-save{margin:0 9px 10px;font-size:.875rem}
+
+/* Brand-led login and concise workspace headings. */
+.sidebar-brand{display:flex;align-items:center;padding:0 14px;min-height:44px}
+.sidebar-brand .xpulse-brand{gap:12px}
+.sidebar .navigation{margin-top:38px}
+.page-heading h1{margin:0}
+.workspace-main>.page-content{padding-bottom:36px}
+.login-page-clean{display:flex;align-items:center;justify-content:center;min-height:100dvh;background:#f5f6fa}
+.login-page-clean .login-form-side{width:100%;padding:40px 24px}
+.login-page-clean .login-card{max-width:400px;padding:36px;background:#fff;border:1px solid #e3e6ee;border-radius:16px;box-shadow:0 10px 36px #17234308}
+.login-page-clean .login-brand{margin-bottom:35px}
+.login-page-clean h1{margin:0 0 26px;font-size:1.35rem;letter-spacing:-.025em}
+.login-page-clean .form-field>span:first-child{font-size:.875rem;color:#536079}
+.login-page-clean input{font-size:1rem;color:#29364d}
+.login-page-clean .login-submit{font-size:.9375rem}
+.login-page-clean .demo-login{padding:14px;margin-top:24px}
+.login-page-clean .demo-login p{margin:0 0 12px;font-size:.8125rem;color:#68758b}
+@media(max-width:620px){.login-page-clean .login-form-side{padding:24px 16px}.login-page-clean .login-card{padding:28px 24px}.login-page-clean .xpulse-brand-name{font-size:24px}.sidebar .navigation{margin-top:32px}}
