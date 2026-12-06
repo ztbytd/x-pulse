@@ -1,4 +1,4 @@
-import { DomainError, type KeywordInput, type KeywordStore, type Mode, type PublishTask, type Snapshot, type SnapshotStore, type TaskStore, type WatchedKeyword } from '@x-pulse/core';
+import { DomainError, type KeywordInput, type KeywordStore, type Mode, type PublishTask, type PublishTaskQuery, type Snapshot, type SnapshotStore, type TaskStore, type WatchedKeyword } from '@x-pulse/core';
 import { PrismaClient, Prisma } from './generated/prisma/client.js';
 
 export class PrismaSnapshots implements SnapshotStore {
@@ -63,8 +63,8 @@ export class PrismaTasks implements TaskStore {
     await this.prisma.publishTask.update({ where: { id }, data });
   }
 
-  async list(mode?: Mode): Promise<PublishTask[]> {
-    return (await this.prisma.publishTask.findMany({ where: mode ? { mode } : {}, orderBy: { createdAt: 'desc' }, take: 100 })).map(toTask);
+  async list(mode?: Mode, options: PublishTaskQuery = {}): Promise<PublishTask[]> {
+    return (await this.prisma.publishTask.findMany({ where: { ...(mode ? { mode } : {}), ...(options.statuses ? { status: { in: options.statuses } } : {}), ...(options.since ? { createdAt: { gte: new Date(options.since) } } : {}), ...(options.updatedSince ? { updatedAt: { gte: new Date(options.updatedSince) } } : {}) }, orderBy: { createdAt: 'desc' }, take: Math.max(1, Math.min(10000, options.limit ?? 100)) })).map(toTask);
   }
 }
 

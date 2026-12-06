@@ -20,6 +20,7 @@ import { registerMediaRoutes } from './media-routes.js';
 import { registerScheduleRoutes } from './schedule-routes.js';
 import { registerCredentialRoutes, type CredentialRouteOptions } from './credential-routes.js';
 import { registerOAuthRoutes, type OAuthRouteOptions } from './oauth-routes.js';
+import { registerAutomationRoutes, type AutomationRouteOptions } from './automation-routes.js';
 
 export interface RuntimeSettings {
   storageMode: 'memory' | 'persistent';
@@ -47,6 +48,7 @@ export interface AppOptions {
   scheduler?: SchedulerService;
   credentials?: CredentialRouteOptions;
   xOAuth2?: OAuthRouteOptions['service'];
+  automation?: AutomationRouteOptions;
 }
 
 const queryBoolean = z.enum(['true', 'false']).transform((value) => value === 'true');
@@ -149,6 +151,7 @@ export function buildApp(options: AppOptions) {
   if (options.scheduler) registerScheduleRoutes(app, { service: options.scheduler, mode: options.mode });
   if (options.credentials) registerCredentialRoutes(app, options.credentials);
   if (options.xOAuth2) registerOAuthRoutes(app, { service: options.xOAuth2, browserBinding: auth.browserBinding });
+  if (options.automation) registerAutomationRoutes(app, options.automation);
 
   app.get('/api/v1/settings', async () => {
     const settings = options.settings ?? {
@@ -172,7 +175,7 @@ export function buildApp(options: AppOptions) {
       cacheTtlSeconds: options.feed.cacheTtlSeconds,
       monthlyBudgetUsd: options.budget.monthlyLimitMicros / 1_000_000,
       defaultWoeid: preferences?.defaultWoeid ?? settings.defaultWoeid,
-      capabilities: { media: Boolean(options.media), scheduling: Boolean(options.scheduler), drafts: Boolean(options.product), bookmarks: Boolean(options.product), polling: Boolean(options.scheduler), oauth2: Boolean(options.xOAuth2) },
+      capabilities: { media: Boolean(options.media), scheduling: Boolean(options.scheduler), drafts: Boolean(options.product), bookmarks: Boolean(options.product), polling: Boolean(options.scheduler), oauth2: Boolean(options.xOAuth2), automation: Boolean(options.automation) },
       auth: { demoAvailable: options.auth?.demoAvailable ?? false, cookieSecure: options.auth?.secureCookies ?? false },
       preferencesScope: options.settings?.storageMode === 'persistent' ? 'shared-database' : 'single-process',
     };

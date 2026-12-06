@@ -7,6 +7,24 @@ function request(method = 'GET', path = '/api/backend/v1/auth/session', body?: s
 }
 
 describe('same-origin API proxy', () => {
+  it('forwards only registered automation operations and preserves their application scope', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true }));
+    for (const [method, path] of [
+      ['GET', 'v1/automation/plans'], ['POST', 'v1/automation/plans'], ['PUT', 'v1/automation/plans/plan-id'],
+      ['POST', 'v1/automation/plans/plan-id/trial'], ['POST', 'v1/automation/plans/plan-id/preview-day'],
+      ['GET', 'v1/automation/runs'], ['PATCH', 'v1/automation/runs/run-id'], ['POST', 'v1/automation/runs/run-id/skip'],
+      ['GET', 'v1/settings/ai'], ['PUT', 'v1/settings/ai'], ['GET', 'v1/settings/ai/models'], ['POST', 'v1/settings/ai/test'],
+      ['GET', 'v1/settings/search'], ['PUT', 'v1/settings/search'], ['DELETE', 'v1/settings/search/deepseek'], ['POST', 'v1/settings/search/test'],
+    ]) {
+      const response = await proxyRequest(request(method, `/x-pulse/api/backend/${path}`, ['GET', 'DELETE'].includes(method) ? undefined : '{}', { Origin: origin }), path.split('/'), { fetcher });
+      expect(response.status).toBe(200);
+      expect(String(fetcher.mock.calls.at(-1)![0])).toBe(`http://127.0.0.1:4000/api/${path}`);
+    }
+    const before = fetcher.mock.calls.length;
+    expect((await proxyRequest(request('POST', '/api/backend/v1/automation/runs/run-id/execute', '{}'), ['v1', 'automation', 'runs', 'run-id', 'execute'], { fetcher })).status).toBe(404);
+    expect((await proxyRequest(request('GET'), ['v1', 'settings', 'search', 'unregistered'], { fetcher })).status).toBe(404);
+    expect(fetcher.mock.calls.length).toBe(before);
+  });
   it('forwards only approved headers and preserves signed cookie responses', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ authenticated: true }, { headers: { 'Set-Cookie': 'xpulse_session=signed; HttpOnly; SameSite=Lax; Path=/' } }));
     const response = await proxyRequest(request('POST', '/api/backend/v1/auth/login', '{"username":"admin","password":"sample"}', {

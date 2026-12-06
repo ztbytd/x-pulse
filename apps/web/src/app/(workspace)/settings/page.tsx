@@ -8,6 +8,7 @@ import type { CredentialOverview, CredentialProvider, CredentialStatus, Preferen
 import { usd } from '../../../lib/format';
 import { PageHeading, ErrorNotice, Loading } from '../../../components/ui';
 import { XOAuthSettings } from '../../../components/x-oauth-settings';
+import { ContentSettings } from '../../../components/content-settings';
 import styles from '../../../components/settings.module.css';
 
 type Notice = { error: boolean; message: string };
@@ -119,6 +120,7 @@ export default function SettingsPage() {
           </form></section>
         </div>
       </div>
+      <ContentSettings/>
     </>}
     {(notice || prefs.error) && <div className={`notice ${notice?.error || prefs.error ? 'notice-error' : 'notice-info'}`} role="status"><Info size={17}/><span>{notice?.message || errorMessage(prefs.error)}</span></div>}
   </>;

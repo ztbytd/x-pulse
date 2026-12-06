@@ -3,13 +3,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
-import { Flame, Radar, PenLine, Wallet, Settings, LogOut, Menu, X, Plus, RefreshCw, ChevronRight } from 'lucide-react';
+import { Flame, Radar, PenLine, CalendarClock, Wallet, Settings, LogOut, Menu, X, Plus, RefreshCw, ChevronRight } from 'lucide-react';
 import { api, post, errorMessage } from '../lib/api';
 import type { Session, BillingSummary } from '../lib/types';
 import { usd } from '../lib/format';
 import { Loading, ErrorNotice } from './ui';
 import { Brand } from './brand';
-const navigation = [{ href: '/hot', name: '热门榜单', icon: Flame }, { href: '/search', name: '关键词雷达', icon: Radar }, { href: '/compose', name: '发帖工作台', icon: PenLine }, { href: '/billing', name: '费用与配额', icon: Wallet }, { href: '/settings', name: '系统设置', icon: Settings }];
+const navigation = [{ href: '/hot', name: '热门榜单', icon: Flame }, { href: '/search', name: '关键词雷达', icon: Radar }, { href: '/compose', name: '发帖工作台', icon: PenLine }, { href: '/automation', name: '自动发帖', icon: CalendarClock }, { href: '/billing', name: '费用与配额', icon: Wallet }, { href: '/settings', name: '系统设置', icon: Settings }];
 export function WorkspaceShell({ children }: {
     children: ReactNode;
 }) {

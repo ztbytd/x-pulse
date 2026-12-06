@@ -16,11 +16,15 @@ test('keeps navigation, release identity, media and signed sessions inside the C
   expect(sessionCookie).toMatchObject({ path: '/x-pulse', httpOnly: true });
   const release = await page.request.get('/x-pulse/release.json');
   expect(release.status()).toBe(200); expect((await release.json()).basePath).toBe('/x-pulse');
-  for (const [label, path] of [['关键词雷达', 'search'], ['费用与配额', 'billing'], ['系统设置', 'settings'], ['发帖工作台', 'compose']]) {
+  for (const [label, path] of [['关键词雷达', 'search'], ['自动发帖', 'automation'], ['费用与配额', 'billing'], ['系统设置', 'settings'], ['发帖工作台', 'compose']]) {
     await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: label, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/x-pulse/${path}$`));
     await page.reload();
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  }
+  for (const path of ['settings/ai', 'settings/search', 'automation/plans', 'automation/runs']) {
+    const response = await page.request.get(`/x-pulse/api/backend/v1/${path}`);
+    expect(response.status()).toBe(200);
   }
   const buffer = await requireFromCore('sharp')({ create: { width: 2, height: 2, channels: 3, background: '#5246dc' } }).png().toBuffer();
   await page.getByLabel('选择帖子图片').setInputFiles({ name: 'subpath.png', mimeType: 'image/png', buffer });

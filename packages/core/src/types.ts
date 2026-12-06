@@ -143,7 +143,11 @@ export interface TaskStore {
   getByKey(key: string): Promise<PublishTask | null>;
   create(task: PublishTask): Promise<PublishTask>;
   update(task: PublishTask): Promise<void>;
-  list(mode?: Mode): Promise<PublishTask[]>;
+  list(mode?: Mode, options?: PublishTaskQuery): Promise<PublishTask[]>;
+}
+export interface PublishTaskQuery {
+  /** Inclusive task creation time; updatedSince selects the latest send/state change instead. */
+  since?: string; updatedSince?: string; statuses?: PublishStatus[]; limit?: number;
 }
 export interface WatchedKeyword {
   id: string;

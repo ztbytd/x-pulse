@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { DomainError, type FeedQuery, type Post, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
 export * from './managed.js';
 export * from './x-oauth2.js';
+export * from './automation.js';
 const count = z.number().int().nonnegative().safe();
 function safeAvatarUrl(value: unknown): string | undefined {
     if (typeof value !== 'string' || !value.trim() || value.length > 4000) return undefined;

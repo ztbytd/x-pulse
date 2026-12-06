@@ -2,6 +2,7 @@ import { SchedulerService, type SchedulerOptions } from './service.js';
 import { BullScheduler, MemoryScheduler, type SchedulerRunner } from './runners.js';
 export * from './service.js';
 export * from './runners.js';
+export * from './automation.js';
 
 export function createScheduling(options: SchedulerOptions & {
   storageMode: 'memory' | 'persistent'; redisUrl?: string; worker?: boolean;

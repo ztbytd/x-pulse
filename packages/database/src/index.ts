@@ -7,11 +7,13 @@ import { RedisCache } from './redis-cache.js';
 import { PrismaBookmarks, PrismaDrafts, PrismaPreferences } from './product-repositories.js';
 import { PrismaScheduledPosts } from './scheduled-repository.js';
 import { PrismaSecrets } from './secret-repositories.js';
+import { PrismaAutomationStore } from './automation-repository.js';
 
 export { PrismaLedger, PrismaKeywords, PrismaSnapshots, PrismaTasks, RedisCache };
 export { PrismaBookmarks, PrismaDrafts, PrismaPreferences };
 export { PrismaScheduledPosts };
 export { PrismaSecrets };
+export { PrismaAutomationStore };
 export { PrismaClient } from './generated/prisma/client.js';
 
 export function createDatabaseClient(databaseUrl: string, options: { maxConnections?: number } = {}): PrismaClient {
@@ -34,6 +36,7 @@ export function createPersistence(options: { databaseUrl: string; redisUrl: stri
     drafts: new PrismaDrafts(prisma),
     preferences: new PrismaPreferences(prisma),
     scheduled: new PrismaScheduledPosts(prisma),
+    automation: new PrismaAutomationStore(prisma),
     async isMediaReferenced(mode: 'mock' | 'live', id: string): Promise<boolean> {
       const counts = await Promise.all([
         prisma.publishTask.count({ where: { mode, mediaPaths: { array_contains: [id] } } }),

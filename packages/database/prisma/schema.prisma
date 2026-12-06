@@ -162,3 +162,37 @@ model SystemSetting {
 
   @@map("system_settings")
 }
+
+model AutoPostPlan {
+  id        String        @id @db.Uuid
+  mode      String        @db.VarChar(4)
+  revision  Int           @default(1)
+  archived  Boolean       @default(false)
+  payload   Json
+  createdAt DateTime      @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime      @map("updated_at") @db.Timestamptz(3)
+  runs      AutoPostRun[]
+
+  @@index([mode, archived])
+  @@map("auto_post_plans")
+}
+
+model AutoPostRun {
+  id           String       @id @db.Uuid
+  planId       String       @map("plan_id") @db.Uuid
+  mode         String       @db.VarChar(4)
+  day          String       @db.VarChar(64)
+  slot         Int
+  planRevision Int          @map("plan_revision")
+  scheduledAt  DateTime     @map("scheduled_at") @db.Timestamptz(3)
+  status       String       @db.VarChar(20)
+  payload      Json
+  createdAt    DateTime     @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @map("updated_at") @db.Timestamptz(3)
+  plan         AutoPostPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+
+  @@unique([planId, day, planRevision, slot])
+  @@index([mode, status, scheduledAt])
+  @@index([planId, day])
+  @@map("auto_post_runs")
+}

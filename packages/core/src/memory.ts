@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { assertMicros, DomainError } from './errors.js';
-import type { BudgetSummary, CacheStore, KeywordInput, KeywordStore, LedgerStore, Mode, PublishTask, Reservation, Snapshot, SnapshotStore, TaskStore, UsageRecord, WatchedKeyword } from './types.js';
+import type { BudgetSummary, CacheStore, KeywordInput, KeywordStore, LedgerStore, Mode, PublishTask, PublishTaskQuery, Reservation, Snapshot, SnapshotStore, TaskStore, UsageRecord, WatchedKeyword } from './types.js';
 
 export class MemoryCache implements CacheStore {
   private readonly values = new Map<string, { value: unknown; expiresAt: number }>();
@@ -119,7 +119,7 @@ export class MemoryTasks implements TaskStore {
     if (!existing || existing.id !== task.id) throw new DomainError('TASK_NOT_FOUND', 404, 'Publish task was not found');
     this.values.set(task.idempotencyKey, structuredClone(task));
   }
-  async list(mode?: Mode) { return structuredClone([...this.values.values()].filter((task) => mode === undefined || task.mode === mode).sort((a, b) => b.createdAt.localeCompare(a.createdAt))); }
+  async list(mode?: Mode, options: PublishTaskQuery = {}) { return structuredClone([...this.values.values()].filter(task => (mode === undefined || task.mode === mode) && (!options.statuses || options.statuses.includes(task.status)) && (!options.since || Date.parse(task.createdAt) >= Date.parse(options.since)) && (!options.updatedSince || Date.parse(task.updatedAt) >= Date.parse(options.updatedSince))).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, options.limit === undefined ? undefined : Math.max(1, Math.min(10000, options.limit)))); }
 }
 
 export class MemoryKeywords implements KeywordStore {

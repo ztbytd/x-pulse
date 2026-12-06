@@ -13,3 +13,6 @@ export * from './scheduling-types.js';
 export * from './scheduling-memory.js';
 export * from './secrets.js';
 export * from './secret-memory.js';
+export * from './automation-types.js';
+export * from './automation-memory.js';
+export * from './post-analysis.js';

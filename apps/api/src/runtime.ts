@@ -5,9 +5,10 @@ import {
   MemoryCache, MemoryLedger, MemorySnapshots, MemoryTasks, MemoryKeywords,
   MemoryBookmarks, MemoryDrafts, MemoryPreferences, MemoryScheduledPosts,
   MemorySecrets, CredentialVault, FilesystemMediaStore, type UserPreferences,
+  MemoryAutomationStore,
 } from '@x-pulse/core';
-import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester, XOAuth2Service } from '@x-pulse/gateway';
-import { createScheduling } from '@x-pulse/scheduler';
+import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester, XOAuth2Service, ContentSettingsService, AutomationGateway } from '@x-pulse/gateway';
+import { createScheduling, AutomationService, AutoRunner } from '@x-pulse/scheduler';
 import type { Config } from './config.js';
 
 export async function createRuntime(config: Config, options: { role?: 'api' | 'worker' } = {}) {
@@ -19,8 +20,10 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
       tasks: new MemoryTasks(), keywords: new MemoryKeywords(), bookmarks: new MemoryBookmarks(),
       drafts: new MemoryDrafts(), preferences: new MemoryPreferences(), scheduled: new MemoryScheduledPosts(),
       secrets: new MemorySecrets(), close: async () => {},
+      automation: new MemoryAutomationStore(),
     };
   let scheduling: ReturnType<typeof createScheduling> | undefined;
+  let autoRunner: AutoRunner | undefined;
   try {
     const mode = config.MOCK_MODE ? 'mock' as const : 'live' as const;
     const vault = new CredentialVault({
@@ -55,6 +58,21 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const media = new FilesystemMediaStore({ directory: resolve(root, config.UPLOAD_DIR ?? 'uploads'), cache: storage.cache, isReferenced: isMediaReferenced });
     const publish = new PublishService({ writer, cache: storage.cache, tasks: storage.tasks, budget, media });
+    const contentSettings = new ContentSettingsService({ store: storage.secrets, masterKey: config.MASTER_KEY });
+    let allowProxyFakeIp = false;
+    if (process.env.NODE_USE_ENV_PROXY === '1') {
+      try {
+        const proxy = new URL(process.env.HTTPS_PROXY ?? process.env.https_proxy ?? process.env.HTTP_PROXY ?? '');
+        allowProxyFakeIp = ['http:', 'https:'].includes(proxy.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(proxy.hostname);
+      } catch { /* Keep normal public-DNS validation when no local proxy is configured. */ }
+    }
+    const contentGateway = new AutomationGateway({ settings: contentSettings, budget, mode, allowProxyFakeIp });
+    const automation = new AutomationService({
+      store: storage.automation, engine: contentGateway, publish, tasks: storage.tasks, cache: storage.cache, mode,
+      refreshConfiguration: async () => { await refreshConfiguration(); },
+      ensurePublisherReady: async () => { if ('ensureReady' in writer) await writer.ensureReady(); },
+    });
+    if (config.STORAGE_MODE === 'memory' || role === 'worker') autoRunner = new AutoRunner(automation, { intervalMs: 15000 });
     async function withDraftMediaAssets<T>(ids: string[], save: () => Promise<T>): Promise<T> { return media.withAssets(mode, ids, () => save()); }
     scheduling = createScheduling({
       store: storage.scheduled, publish, feed, keywords: storage.keywords, budget, cache: storage.cache, mode,
@@ -69,6 +87,7 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
       auth: config.auth, authCache: storage.cache,
       credentials: { vault, budget, mode, tester },
       xOAuth2,
+      automation: { service: automation, settings: contentSettings, gateway: contentGateway },
       product: { bookmarks: storage.bookmarks, drafts: storage.drafts, preferences: storage.preferences, budget, feed, mode, defaultPreferences, withMediaAssets: withDraftMediaAssets },
       settings: {
         storageMode: config.STORAGE_MODE, cacheTtlSeconds: preferences.cacheTtlSeconds,
@@ -80,14 +99,15 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
           readConnectionCostMicros: config.READ_CONNECTION_COST_MICROS, xConnectionCostMicros: config.X_CONNECTION_COST_MICROS,
         },
       },
-      start: () => scheduling!.start(),
+      async start() { await scheduling!.start(); await autoRunner?.start(); },
       async close() {
         if (closed) return;
         closed = true;
-        try { await scheduling?.close(); } finally { await storage.close(); }
+        try { await autoRunner?.close(); await scheduling?.close(); } finally { await storage.close(); }
       },
     };
   } catch (error) {
+    await autoRunner?.close().catch(() => undefined);
     await scheduling?.close().catch(() => undefined);
     await storage.close().catch(() => undefined);
     throw error;
