@@ -36,3 +36,19 @@ Client Secret、Access Token 和 Refresh Token 加密保存在现有 `system_set
 自动化测试使用注入的 X 授权服务，覆盖授权码兑换、state 过期/重放/会话绑定、刷新轮换与并发、权限不足、授权失效和错误脱敏。正式账号授权需由管理员在 X 页面完成；真实发帖联调需另行配置已核实的费率和预算。
 
 参考：[OAuth 2.0 应用配置与权限](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code)、[用户授权流程](https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token)。
+
+## 当前服务器网络
+
+2026-12-07 上线检查发现，当前阿里云主机到 `api.x.com:443` 和 `x.com:443` 的直接连接超时。真实授权码兑换、令牌续期和发布需要服务器能访问 X；管理员浏览器能打开 X 页面不能代替服务端连接。
+
+主机私有 Node 24.22.3 已支持原生 fetch 的环境代理。有可信、可达的 HTTP/HTTPS 代理时，可由运维将以下内容加入 `/etc/xpulse/xpulse.env`，然后重启 API 和 Worker：
+
+```ini
+NODE_USE_ENV_PROXY=1
+HTTPS_PROXY=http://<可信代理主机>:<端口>
+NO_PROXY=localhost,127.0.0.1,::1
+```
+
+代理地址需要实际提供；这些开关不会创建网络出口。SOCKS 地址不能直接代入该配置。环境变量应在 systemd 启动 Node 前设置。本次没有安装代理或修改系统网络。
+
+依据：[Node 内置代理支持](https://nodejs.org/download/release/v24.21.0/docs/api/http.html#built-in-proxy-support)、[NODE_USE_ENV_PROXY](https://nodejs.org/download/release/v24.21.0/docs/api/cli.html#node_use_env_proxy1)。

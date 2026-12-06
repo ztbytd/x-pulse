@@ -2,7 +2,13 @@
 
 目标入口为 `https://112.74.52.169/x-pulse/`，先运行持久化 Mock。它使用独立管理员登录，演示入口在公网关闭；不会调用真实 X 或 TwitterAPI.io。GitHub Actions 不作为这条发布流程的前置条件。
 
-当前线上前端版本为 `a980f752d962aee1b905ea94973abbc4b6efc7ae`，包含新版自绘 Logo、同形 favicon 和装饰文案精简。[公网版本清单](https://112.74.52.169/x-pulse/release.json) 返回该提交、`sourceDirty=false` 和 `/x-pulse` 基址。本次前端增量包 SHA-256 为 `26a9c6a14f11c0102a392037a26f0200c16a6ef5ab794c35d92e2b70a35efb38`，部署时只重启 Web，并保留上一版静态资源支持已打开的页面；11 项公网验收重新通过。
+当前线上全栈版本为 `18995e3fbca3606e3278defc24c88aa4bc034f4e`，新增 X OAuth 2.0 授权、PKCE 回调和自动令牌续期。[公网版本清单](https://112.74.52.169/x-pulse/release.json) 返回该提交、`sourceDirty=false` 和 `/x-pulse` 基址。Linux 完整归档 SHA-256 为 `1027d8ae28d4befe8001e82f3731ef823a463a4f7c98ad43193593aefbfc04ac`，上传前后匹配。
+
+2026-12-07 本次发布前执行一致备份，保留原 MASTER_KEY、管理员登录、数据库和图片。无需数据库迁移；仅为 API/Worker 增加 `X_OAUTH2_REDIRECT_URI=https://112.74.52.169/x-pulse/oauth/x/callback`。四个应用服务与备份 timer 均为 active，新进程自动重启次数为零。13 项公网验收通过，原 TwitterAPI.io 加密 Key、Mock 模式和 `/quiz/`、`/wordtrail/` 均已核对。桌面、手机设置页检查通过。
+
+真实 X 授权尚未执行：服务器直接连接 `api.x.com:443` 与 `x.com:443` 均超时，且没有已配置的出站代理。配置 Client ID/Secret 后，仍需先解决这一网络条件才能在服务器兑换用户令牌。配置步骤见 [OAuth 2.0 说明](x-oauth2.md)。
+
+上一版前端为 `a980f752d962aee1b905ea94973abbc4b6efc7ae`，包含自绘 Logo、同形 favicon 和装饰文案精简；前端增量归档 SHA-256 为 `26a9c6a14f11c0102a392037a26f0200c16a6ef5ab794c35d92e2b70a35efb38`，保留该目录供回退。
 
 2026-12-06 首次上线的基础版本为 `4eb5424308753864ea8c907b2139557150349bd7`，完整归档 SHA-256 为 `9ba13c0980f5bed099838f64f83f3fbef26ada3525eaf12af5b20121055e7e27`，上传前后匹配。
 
