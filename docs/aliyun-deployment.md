@@ -2,7 +2,9 @@
 
 目标入口为 `https://112.74.52.169/x-pulse/`，先运行持久化 Mock。它使用独立管理员登录，演示入口在公网关闭；不会调用真实 X 或 TwitterAPI.io。GitHub Actions 不作为这条发布流程的前置条件。
 
-2026-12-06 已上线，运行程序提交为 `4eb5424308753864ea8c907b2139557150349bd7`。[公网版本清单](https://112.74.52.169/x-pulse/release.json) 返回相同提交、`sourceDirty=false` 和 `/x-pulse` 基址。归档 SHA-256 为 `9ba13c0980f5bed099838f64f83f3fbef26ada3525eaf12af5b20121055e7e27`，上传前后匹配。
+当前线上前端版本为 `a980f752d962aee1b905ea94973abbc4b6efc7ae`，包含新版自绘 Logo、同形 favicon 和装饰文案精简。[公网版本清单](https://112.74.52.169/x-pulse/release.json) 返回该提交、`sourceDirty=false` 和 `/x-pulse` 基址。本次前端增量包 SHA-256 为 `26a9c6a14f11c0102a392037a26f0200c16a6ef5ab794c35d92e2b70a35efb38`，部署时只重启 Web，并保留上一版静态资源支持已打开的页面；11 项公网验收重新通过。
+
+2026-12-06 首次上线的基础版本为 `4eb5424308753864ea8c907b2139557150349bd7`，完整归档 SHA-256 为 `9ba13c0980f5bed099838f64f83f3fbef26ada3525eaf12af5b20121055e7e27`，上传前后匹配。
 
 公网 11 项验收通过：非演示管理员登录、Secure/HttpOnly/Lax 子路径 Cookie、版本身份、跨站请求拒绝、五页与深层刷新、图片解码及 ALT/草稿、幂等图文发布、自建专题、排期完成及延迟复核唯一性、资源路径、退出撤销。测试均为 Mock，无真实上游费用。
 
