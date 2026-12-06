@@ -1,0 +1,105 @@
+.statusBar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 9px 12px;
+  margin-bottom: 10px;
+  border: 1px solid #e0e4f5;
+  border-radius: 7px;
+  background: #f2f4fd;
+  color: #6672a5;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.statusBar strong { font-size: 13px; font-weight: 600; color: #45558b; }
+.statusBar > :global(.subtle-badge) { margin-left: auto; }
+.statusCopy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
+.securityNote { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: #7c8598; font-size: 12px; line-height: 1.5; }
+.securityNote svg { color: #8b95ad; }
+
+.layout { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(260px, .85fr); gap: 12px; align-items: start; margin-bottom: 12px; }
+.primaryColumn, .secondaryColumn { display: grid; gap: 12px; min-width: 0; }
+.card { padding: 14px; min-width: 0; }
+.cardHeading { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; font-size: 13px; font-weight: 600; }
+.cardHeading svg { color: #8993b1; }
+.credentialForm, .oauthSection { min-width: 0; }
+.providerHeader { display: flex; align-items: center; gap: 9px; margin-bottom: 12px; min-width: 0; }
+.providerMark { display: grid; place-items: center; width: 30px; height: 30px; flex: none; border-radius: 6px; background: #eef1fb; color: #8a96ce; font-size: 18px; }
+.providerX { background: #202b42; color: #fff; }
+.providerTitle { display: block; color: #34435e; font-size: 13px; font-weight: 600; line-height: 1.4; }
+.providerDescription { color: #8a93a5; font-size: 12px; line-height: 1.5; }
+.providerIdentity { min-width: 0; flex: 1; }
+.providerStatus { display: block; max-width: 55%; color: #8c95a7; font-size: 12px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.configured { color: #338b79; }
+.credentialSummary { display: grid; gap: 5px; padding: 8px 10px; margin-bottom: 11px; border: 1px solid #edf0f5; border-radius: 6px; background: #fafbfd; }
+.credentialSummary > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12px; }
+.credentialSummary > div > span { color: #8b93a2; }
+.credentialSummary code { font-size: 12px; color: #61708b; overflow-wrap: anywhere; }
+.form, .fieldset { display: grid; gap: 10px; min-width: 0; }
+.fieldset { border: 0; padding: 0; margin: 0; }
+.formLegend { padding: 0; margin-bottom: 7px; color: #68758c; font-size: 12px; font-weight: 500; }
+.fieldGrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; min-width: 0; }
+.singleField { grid-template-columns: minmax(0, 1fr); }
+.card :global(.form-field) { min-width: 0; gap: 4px; margin-bottom: 0; }
+.card :global(.form-field) > span:first-child { font-size: 12px; color: #68758a; }
+.card :global(.form-field) input, .card :global(.form-field) select { min-width: 0; width: 100%; min-height: 32px; padding: 5px 9px; font-size: 13px; border-radius: 6px; }
+.card :global(.form-field) select { padding-right: 29px; }
+.card :global(.form-field) small { font-size: 12px; line-height: 1.5; color: #8c95a7; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 10px; }
+.form > .actions, .fieldset > .actions { margin-top: 0; }
+.actions :global(.button) { flex: none; }
+.hint { color: #818b9d; font-size: 12px; line-height: 1.6; margin: 10px 0 0; overflow-wrap: anywhere; }
+.introduction { margin: 0 0 11px; color: #7b879b; font-size: 12px; line-height: 1.6; }
+.introduction a { color: #6268bc; }
+.introduction strong { font-weight: 500; color: #5c6881; }
+.addressList { display: grid; gap: 9px; margin-bottom: 12px; }
+.addressRow { min-width: 0; }
+.addressLabel { display: block; margin-bottom: 4px; color: #68758a; font-size: 12px; line-height: 1.5; }
+.addressControl { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.addressControl input { width: 0; flex: 1; min-width: 0; min-height: 32px; padding: 5px 9px; font-size: 12px; border-radius: 6px; }
+.addressControl :global(.button) { flex: none; }
+.notice { margin: 10px 0 0; padding: 9px 10px; font-size: 12px; line-height: 1.6; }
+.confirmation { display: block; }
+.confirmation .actions { margin-top: 8px; }
+.confirmation .actions :global(.button) { margin-left: 0; }
+.legacy { margin-top: 13px; padding-top: 11px; border-top: 1px solid #edf0f5; }
+.legacy > summary { cursor: pointer; font-size: 12px; line-height: 1.6; color: #7e889e; }
+.legacy[open] > summary { margin-bottom: 12px; }
+.preferences { display: grid; gap: 10px; }
+.preferences :global(.button) { justify-self: start; }
+.runtime { padding: 12px 14px; }
+.runtime .cardHeading { margin-bottom: 10px; font-size: 12px; color: #78849a; }
+.runtimeGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.runtimeItem { min-width: 0; padding: 0 14px; border-left: 1px solid #edf0f5; }
+.runtimeItem:first-child { padding-left: 0; border-left: 0; }
+.runtimeItem:last-child { padding-right: 0; }
+.runtimeLabel { display: flex; align-items: center; gap: 6px; color: #8b95a6; font-size: 12px; line-height: 1.5; }
+.runtimeItem strong { display: block; margin-top: 3px; color: #5c6b84; font-size: 13px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
+.runtimeItem p { margin: 2px 0 0; color: #9aa3b2; font-size: 12px; line-height: 1.5; }
+
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .secondaryColumn { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .providerHeader { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 3px 9px; }
+  .providerMark { grid-row: 1 / span 2; }
+  .providerIdentity, .providerStatus { grid-column: 2; }
+  .providerStatus { max-width: none; text-align: left; }
+}
+
+@media (max-width: 620px) {
+  .statusBar { align-items: flex-start; }
+  .statusCopy { display: grid; gap: 2px; }
+  .secondaryColumn { grid-template-columns: minmax(0, 1fr); }
+  .card { padding: 12px; }
+  .fieldGrid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
+  .addressControl { align-items: stretch; }
+  .card :global(.form-field) input, .card :global(.form-field) select, .addressControl input { min-height: 36px; }
+  .runtime { padding: 12px; }
+  .runtimeGrid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .runtimeItem, .runtimeItem:first-child { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 0 8px; border: 0; border-top: 1px solid #edf0f5; padding: 8px 0 0; align-items: baseline; }
+  .runtimeItem:first-child { border-top: 0; padding-top: 0; }
+  .runtimeItem strong { margin: 0; }
+  .runtimeItem p { grid-column: 2; }
+}

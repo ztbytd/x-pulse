@@ -7,6 +7,7 @@ import { api, errorMessage, post } from '../lib/api';
 import { appPath } from '../lib/paths';
 import type { Settings } from '../lib/types';
 import { ErrorNotice, Loading } from './ui';
+import styles from './settings.module.css';
 
 interface XOAuthStatus {
   available: boolean;
@@ -87,22 +88,24 @@ export function XOAuthSettings({ mode }: { mode: Settings['mode'] }) {
   const data = status.data;
   const callback = data?.redirectUri ?? '';
 
-  return <section aria-labelledby="x-oauth-title" style={{ padding: '22px 0', borderBottom: '1px solid var(--border, #e7e9ed)' }}>
-    <div className="credential-row" style={{ padding: '0 0 18px', borderBottom: 0 }}><span className="provider-mark provider-x">𝕏</span><div><strong id="x-oauth-title">X 账号授权</strong><p>OAuth 2.0</p><span className={`configuration-status ${data?.authorized ? 'configured' : ''}`}>{data?.reauthorizationRequired ? '授权已失效，需要重新连接' : data?.authorized ? '已授权 · 自动续期' : data?.clientConfigured ? '应用凭据已保存 · 等待账号授权' : '尚未配置'}</span></div></div>
+  return <section aria-labelledby="x-oauth-title" className={styles.oauthSection}>
+    <div className={styles.providerHeader}><span className={`${styles.providerMark} ${styles.providerX}`}>𝕏</span><div className={styles.providerIdentity}><strong id="x-oauth-title" className={styles.providerTitle}>X 账号授权</strong><p className={styles.providerDescription}>OAuth 2.0</p></div><span className={`${styles.providerStatus} ${data?.authorized ? styles.configured : ''}`}>{data?.reauthorizationRequired ? '授权已失效，需要重新连接' : data?.authorized ? '已授权 · 自动续期' : data?.clientConfigured ? '应用凭据已保存 · 等待账号授权' : '尚未配置'}</span></div>
     {status.isPending ? <Loading label="正在读取 X 授权状态…"/> : status.error ? <ErrorNotice message={errorMessage(status.error)} retry={() => void status.refetch()}/> : data && <>
-      <p style={{ fontSize: 14, lineHeight: 1.7, margin: '0 0 14px' }}>在 <a href="https://console.x.com/" target="_blank" rel="noreferrer">X 开发者控制台</a>选择 <strong>Web app, automated app or bot</strong>，填写以下地址，再将 Client ID 和 Client Secret 保存到这里。</p>
-      {[{ label: 'Callback URI / redirect URL', value: callback }, { label: 'Website URL', value: websiteUrl }].map(item => <div key={item.label} style={{ marginBottom: 12 }}><label className="form-field"><span>{item.label}</span><input value={item.value} readOnly onClick={event => event.currentTarget.select()} placeholder="服务端尚未配置回调地址"/></label><button type="button" className="button button-secondary button-small" style={{ marginTop: 6 }} disabled={!item.value} onClick={() => void copy(item.value)}><Copy size={14}/>复制{item.label.startsWith('Callback') ? '回调地址' : '网站地址'}</button></div>)}
-      {!data.available && <div className="notice notice-info" style={{ margin: '14px 0' }}><Info size={17}/><span>X 授权暂不可用，请在部署环境配置主密钥和 OAuth 2.0 回调地址。</span></div>}
-      {data.reauthorizationRequired && <div className="notice notice-error" style={{ margin: '14px 0' }}><Info size={17}/><span>X 授权已失效，请点击连接按钮重新授权。</span></div>}
-      <form onSubmit={save} style={{ display: 'grid', gap: 12, marginTop: 18 }}><fieldset disabled={!data.available || pending !== null} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 12 }}><legend style={{ fontSize: 14, fontWeight: 600, marginBottom: 10 }}>{data.clientConfigured ? '替换应用凭据（需要重新授权）' : '保存应用凭据'}</legend>
+      <p className={styles.introduction}>在 <a href="https://console.x.com/" target="_blank" rel="noreferrer">X 开发者控制台</a>选择 <strong>Web app, automated app or bot</strong>，填写地址并保存 Client ID、Client Secret。</p>
+      <div className={styles.addressList}>{[{ label: 'Callback URI / redirect URL', value: callback }, { label: 'Website URL', value: websiteUrl }].map(item => <div className={styles.addressRow} key={item.label}><label className={styles.addressLabel} htmlFor={item.label.startsWith('Callback') ? 'x-oauth-callback' : 'x-oauth-website'}>{item.label}</label><div className={styles.addressControl}><input id={item.label.startsWith('Callback') ? 'x-oauth-callback' : 'x-oauth-website'} value={item.value} readOnly onClick={event => event.currentTarget.select()} placeholder="服务端尚未配置回调地址"/><button type="button" className="button button-secondary button-small" aria-label={item.label.startsWith('Callback') ? '复制回调地址' : '复制网站地址'} disabled={!item.value} onClick={() => void copy(item.value)}><Copy size={13}/>复制</button></div></div>)}</div>
+      {!data.available && <div className={`notice notice-info ${styles.notice}`}><Info size={14}/><span>X 授权暂不可用，请在部署环境配置主密钥和 OAuth 2.0 回调地址。</span></div>}
+      {data.reauthorizationRequired && <div className={`notice notice-error ${styles.notice}`}><Info size={14}/><span>X 授权已失效，请点击连接按钮重新授权。</span></div>}
+      <form onSubmit={save} className={styles.form}><fieldset disabled={!data.available || pending !== null} className={styles.fieldset}><legend className={styles.formLegend}>{data.clientConfigured ? '替换应用凭据（需要重新授权）' : '保存应用凭据'}</legend>
+        <div className={styles.fieldGrid}>
         <label className="form-field"><span>Client ID</span><input type="password" aria-label="X OAuth 2.0 Client ID" value={clientId} onChange={event => setClientId(event.target.value)} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={512} required/></label>
         <label className="form-field"><span>Client Secret</span><input type="password" aria-label="X OAuth 2.0 Client Secret" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={4096} required/></label>
-        <button className="button button-primary" type="submit"><Save size={16}/>{pending === 'save' ? '正在保存…' : '加密保存应用凭据'}</button>
+        </div>
+        <div className={styles.actions}><button className="button button-secondary" type="submit"><Save size={14}/>{pending === 'save' ? '正在保存…' : '加密保存应用凭据'}</button></div>
       </fieldset></form>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 14 }}><button className="button button-primary" type="button" disabled={!data.available || !data.clientConfigured || pending !== null} onClick={() => void connect()}><LinkIcon size={16}/>{pending === 'connect' ? '正在跳转…' : data.authorized ? '重新连接 X 账号' : '连接 X 账号'}</button><button className="button button-secondary button-small" type="button" disabled={!data.clientConfigured || pending !== null} onClick={() => setConfirmClear(true)}><Trash2 size={14}/>清除应用与授权</button></div>
-      <p style={{ fontSize: 14, lineHeight: 1.7, color: '#656b77', marginBottom: 0 }}>{mode === 'mock' ? '当前为演示模式。可以完成真实账号授权，发布操作仍使用演示数据。' : '授权后使用该 X 账号发布。令牌过期时自动续期，授权失效后需要重新连接。'}</p>
-      {confirmClear && <div className="notice notice-info" style={{ marginTop: 14, display: 'block' }}><p>确认清除本网站保存的应用凭据和账号授权？再次使用时需要重新保存并授权。</p><div style={{ display: 'flex', gap: 10, marginTop: 12 }}><button className="button button-primary button-small" type="button" disabled={pending !== null} onClick={() => void clear()}>确认清除授权</button><button className="button button-secondary button-small" type="button" disabled={pending !== null} onClick={() => setConfirmClear(false)}>取消</button></div></div>}
+      <div className={styles.actions}><button className="button button-primary" type="button" disabled={!data.available || !data.clientConfigured || pending !== null} onClick={() => void connect()}><LinkIcon size={14}/>{pending === 'connect' ? '正在跳转…' : data.authorized ? '重新连接 X 账号' : '连接 X 账号'}</button><button className="button button-secondary button-small" type="button" disabled={!data.clientConfigured || pending !== null} onClick={() => setConfirmClear(true)}><Trash2 size={14}/>清除应用与授权</button></div>
+      <p className={styles.hint}>{mode === 'mock' ? '当前为演示模式。可以完成真实账号授权，发布操作仍使用演示数据。' : '授权后使用该 X 账号发布。令牌过期时自动续期，授权失效后需要重新连接。'}</p>
+      {confirmClear && <div className={`notice notice-info ${styles.notice} ${styles.confirmation}`}><p>确认清除本网站保存的应用凭据和账号授权？再次使用时需要重新保存并授权。</p><div className={styles.actions}><button className="button button-primary button-small" type="button" disabled={pending !== null} onClick={() => void clear()}>确认清除授权</button><button className="button button-secondary button-small" type="button" disabled={pending !== null} onClick={() => setConfirmClear(false)}>取消</button></div></div>}
     </>}
-    {notice && <div className={`notice ${notice.error ? 'notice-error' : 'notice-info'}`} style={{ marginTop: 14 }} role="status"><Info size={17}/><span>{notice.message}</span></div>}
+    {notice && <div className={`notice ${notice.error ? 'notice-error' : 'notice-info'} ${styles.notice}`} role="status"><Info size={14}/><span>{notice.message}</span></div>}
   </section>;
 }

@@ -34,7 +34,15 @@ export function WorkspaceShell({ children }: {
   <Link href="/hot" className="sidebar-brand" aria-label="X-Pulse 首页"><Brand variant="dark"/></Link>
   <nav className="navigation" aria-label="主导航">{navigation.map(({ href, name, icon: Icon }) => <Link key={href} className={`nav-item ${pathname.startsWith(href) ? 'active' : ''}`} href={href}><Icon size={19}/><span>{name}</span>{pathname.startsWith(href) && <span className="active-indicator"/>}</Link>)}</nav>
   <div className="sidebar-bottom">
-   <div className="budget-mini"><div className="budget-mini-title"><Wallet size={16}/><span>本月预算</span><Link href="/billing" aria-label="查看本月预算"><ChevronRight size={16}/></Link></div><div className="budget-mini-value">{billing.data ? usd(billing.data.estimatedCostUsd) : '—'}<span>/ {billing.data ? usd(billing.data.budgetMicros / 1e6) : '—'}</span></div><div className="progress-track"><div className={`progress-fill ${billing.data?.watermark ?? ''}`} style={{ width: `${Math.min(100, billing.data?.usedPercent ?? 0)}%` }}/></div><p>{billing.data ? `剩余 ${usd(billing.data.remainingMicros / 1e6)}` : '正在读取预算'}</p></div>
+   <div className="budget-mini">
+    <div className="budget-mini-title"><Wallet size={14}/><span>本月预算</span><Link href="/billing" aria-label="查看本月预算"><ChevronRight size={14}/></Link></div>
+    <dl className="budget-mini-details">
+     <div><dt>已用</dt><dd title={billing.data ? usd(billing.data.estimatedCostUsd) : undefined}>{billing.data ? usd(billing.data.estimatedCostUsd) : '—'}</dd></div>
+     <div><dt>上限</dt><dd title={billing.data ? usd(billing.data.budgetMicros / 1e6) : undefined}>{billing.data ? usd(billing.data.budgetMicros / 1e6) : '—'}</dd></div>
+    </dl>
+    <div className="progress-track" role="progressbar" aria-label="本月预算已用比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, billing.data?.usedPercent ?? 0)}><div className={`progress-fill ${billing.data?.watermark ?? ''}`} style={{ width: `${Math.min(100, billing.data?.usedPercent ?? 0)}%` }}/></div>
+    <div className="budget-mini-footer"><span>剩余</span><strong>{billing.data ? usd(billing.data.remainingMicros / 1e6) : '正在读取'}</strong></div>
+   </div>
    <div className="environment-pill"><ShieldCheck size={15}/>{session.data.mode === 'mock' ? '演示模式 · 零上游费用' : '真实模式'}</div>
    <div className="user-block"><span className="user-avatar">{(session.data.user?.username ?? 'A')[0]?.toUpperCase()}</span><div><strong>{session.data.user?.username ?? '管理员'}</strong><span>管理员</span></div><button className="icon-button" aria-label="退出登录" title="退出登录" onClick={() => logout.mutate()} disabled={logout.isPending}><LogOut size={18}/></button></div>
   </div>
