@@ -4,6 +4,7 @@ export interface Post {
     text: string;
     authorHandle: string;
     authorName: string;
+    authorAvatarUrl?: string;
     lang: string;
     likes: number;
     retweets: number;

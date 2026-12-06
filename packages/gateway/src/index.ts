@@ -5,9 +5,16 @@ import { DomainError, type FeedQuery, type Post, type ReadAdapter, type WriteAda
 export * from './managed.js';
 export * from './x-oauth2.js';
 const count = z.number().int().nonnegative().safe();
+function safeAvatarUrl(value: unknown): string | undefined {
+    if (typeof value !== 'string' || !value.trim() || value.length > 4000) return undefined;
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' && !url.username && !url.password ? url.href : undefined;
+    } catch { return undefined; }
+}
 const tweetSchema = z.object({
     id: z.string().min(1), text: z.string(),
-    author: z.object({ userName: z.string().min(1), name: z.string() }),
+    author: z.object({ userName: z.string().min(1), name: z.string(), profilePicture: z.unknown().transform(safeAvatarUrl).optional() }),
     likeCount: count, retweetCount: count, replyCount: count,
     viewCount: count.nullish().transform(value => value ?? 0),
     lang: z.string().nullish().transform(value => value ?? 'und'),
@@ -70,6 +77,7 @@ export class TwitterApiIoReader implements ReadAdapter {
         return {
             posts: result.data.tweets.map(post => ({
                 id: post.id, text: post.text, authorHandle: post.author.userName, authorName: post.author.name,
+                ...(post.author.profilePicture ? { authorAvatarUrl: post.author.profilePicture } : {}),
                 lang: post.lang, likes: post.likeCount, retweets: post.retweetCount, replies: post.replyCount,
                 views: post.viewCount, createdAt: new Date(post.createdAt).toISOString(),
                 url: `https://x.com/${encodeURIComponent(post.author.userName)}/status/${encodeURIComponent(post.id)}`,

@@ -21,9 +21,14 @@ const httpUrl = z.string().url().max(4000).refine(value => {
   catch { return false; }
 }, 'URL must use HTTP or HTTPS');
 const metric = z.number().int().nonnegative().safe();
+const avatarUrl = z.string().url().max(4000).refine(value => {
+  try { const url = new URL(value); return url.protocol === 'https:' && !url.username && !url.password; }
+  catch { return false; }
+}, 'Avatar URL must use HTTPS without credentials');
 const post = z.object({
   id: z.string().min(1).max(100), text: z.string().max(100_000),
   authorHandle: z.string().min(1).max(100), authorName: z.string().max(500),
+  authorAvatarUrl: avatarUrl.optional(),
   lang: z.string().min(1).max(20), likes: metric, retweets: metric, replies: metric, views: metric,
   createdAt: z.string().datetime({ offset: true }), url: httpUrl, mediaUrls: z.array(httpUrl).max(4),
   isReply: z.boolean(), isRetweet: z.boolean(), hotScore: z.number().finite().nonnegative().optional(),

@@ -31,6 +31,23 @@ describe('TwitterAPI.io read adapter', () => {
         expect((await reader.search(query)).costMicros).toBe(3000);
         await expect(reader.search(query)).rejects.toMatchObject({ code: 'UPSTREAM_RESPONSE_INVALID' });
     });
+    it('preserves the author profile picture already included in a search response', async () => {
+        const avatar = 'https://pbs.twimg.com/profile_images/42/avatar_normal.jpg';
+        const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tweets: [{ ...fixture, author: { ...fixture.author, profilePicture: avatar } }] }));
+        const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+        expect((await reader.search(query)).posts[0]).toMatchObject({ authorHandle: 'fixture', authorAvatarUrl: avatar });
+        expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+    it('keeps posts readable when an optional avatar is absent, malformed, or unsafe', async () => {
+        const values = [undefined, null, '', 'not a URL', 'javascript:alert(1)', 'data:image/svg+xml,test', 'http://pbs.twimg.com/avatar.jpg', 'https://user:password@pbs.twimg.com/avatar.jpg', 123, { url: 'https://pbs.twimg.com/avatar.jpg' }];
+        const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ tweets: values.map((profilePicture, index) => ({ ...fixture, id: String(index), author: { ...fixture.author, profilePicture } })) }));
+        const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+        const result = await reader.search(query);
+        expect(result.posts).toHaveLength(values.length);
+        expect(result.posts.every(post => !('authorAvatarUrl' in post))).toBe(true);
+        expect(result.costMicros).toBe(3000);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+    });
     it('uses count=15 and the real nested trend response shape', async () => {
         const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ trends: [{ trend: { name: '#AI', target: { query: '#AI' } } }] }));
         const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });

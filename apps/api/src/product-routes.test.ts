@@ -52,6 +52,19 @@ describe('bookmarks', () => {
     }
     expect((await app.inject('/api/v1/bookmarks')).json().bookmarks).toEqual([]);
   });
+  it('round-trips optional author avatars while rejecting unsafe avatar URLs', async () => {
+    const { app } = setup();
+    const post = { ...await fixturePost(), authorAvatarUrl: 'https://pbs.twimg.com/profile_images/42/avatar_normal.jpg' };
+    const saved = await app.inject({ method: 'POST', url: '/api/v1/bookmarks', payload: { post } });
+    expect(saved.statusCode).toBe(201);
+    expect(saved.json().bookmark.post.authorAvatarUrl).toBe(post.authorAvatarUrl);
+    expect((await app.inject('/api/v1/bookmarks')).json().bookmarks[0].post.authorAvatarUrl).toBe(post.authorAvatarUrl);
+    for (const authorAvatarUrl of ['javascript:alert(1)', 'data:image/svg+xml,test', 'http://pbs.twimg.com/avatar.jpg', 'https://user:password@pbs.twimg.com/avatar.jpg']) {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/bookmarks', payload: { post: { ...post, authorAvatarUrl } } });
+      expect(response.statusCode).toBe(400);
+    }
+    expect((await app.inject('/api/v1/bookmarks')).json().bookmarks).toHaveLength(1);
+  });
   it('does not disclose or delete another mode’s bookmark', async () => {
     const bookmarks = new MemoryBookmarks();
     const mock = setup({ bookmarks });
