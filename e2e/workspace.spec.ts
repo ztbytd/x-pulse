@@ -71,7 +71,8 @@ test('persists a draft, validates URL strategy, and publishes only once', async 
 });
 
 test('previews the latest published record without overwriting or resending the editor content', async ({ page }) => {
-  const historicalContent = '已发布内容的预览回归';
+  await page.setViewportSize({ width: 390, height: 844 });
+  const historicalContent = `已发布内容的预览回归\n${Array.from({ length: 18 }, (_, index) => `历史正文第 ${index + 1} 行`).join('\n')}`;
   const editorContent = '正在编辑的新帖子，不应被发布记录替换';
   const task = {
     id: 'fixture-live-preview-task', mode: 'live', content: historicalContent, replyContent: '已发布帖子的首条回复',
@@ -98,13 +99,46 @@ test('previews the latest published record without overwriting or resending the 
   await expect(preview).not.toContainText(historicalContent);
   const record = page.locator('.queue-item').filter({ hasText: historicalContent });
   await record.getByRole('button', { name: '查看预览', exact: true }).click();
-  await expect(preview.getByRole('heading', { name: '记录预览', exact: true })).toBeVisible();
+  const previewHeading = preview.getByRole('heading', { name: '记录预览', exact: true });
+  await expect(previewHeading).toBeInViewport({ ratio: 1 });
+  await expect(preview).toBeFocused();
   await expect(preview).toContainText(historicalContent);
+  await expect(editor).toHaveValue(editorContent);
+  // Reopening the same record must bring its preview back after the click
+  // scrolls down to the history button, even though the selected ID is unchanged.
+  await record.getByRole('button', { name: '查看预览', exact: true }).click();
+  await expect(previewHeading).toBeInViewport({ ratio: 1 });
+  await expect(preview).toBeFocused();
   await expect(editor).toHaveValue(editorContent);
   await preview.getByRole('button', { name: '返回实时预览', exact: true }).click();
   await expect(preview.getByRole('heading', { name: '实时预览', exact: true })).toBeVisible();
   await expect(preview).toContainText(editorContent);
   await expect(editor).toHaveValue(editorContent);
+  expect(publishRequests).toBe(0);
+});
+
+test('brings a history preview into view from a scrolled desktop record list', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 700 });
+  const records = Array.from({ length: 18 }, (_, index) => ({
+    id: `fixture-desktop-preview-${index}`, mode: 'live', content: `历史记录 ${index + 1} 的完整内容`, replyContent: null,
+    mediaIds: [], status: 'published', publishedTweetId: String(1234567890123456700n + BigInt(index)), replyTweetId: null,
+    estimatedCostMicros: 15000, errorMessage: null,
+    createdAt: new Date(Date.UTC(2026, 11, 7, 1, 59 - index)).toISOString(), updatedAt: '2026-12-07T02:00:00.000Z',
+  }));
+  let publishRequests = 0;
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/api/backend/v1/posts/publish')) publishRequests++; });
+  await page.route('**/api/backend/v1/posts/tasks', route => route.fulfill({ json: { mode: 'live', tasks: records } }));
+  await login(page);
+  await page.goto('/compose');
+  const preview = page.getByTestId('post-preview');
+  const editor = page.getByRole('textbox', { name: '帖子正文', exact: true });
+  const lastRecord = page.locator('.queue-item').filter({ hasText: records[17]!.content });
+  await lastRecord.getByRole('button', { name: '查看预览', exact: true }).click();
+  await expect.poll(() => page.locator('.queue-items').evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect(preview.getByRole('heading', { name: '记录预览', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(preview).toBeFocused();
+  await expect(preview).toContainText(records[17]!.content);
+  await expect(editor).toHaveValue('');
   expect(publishRequests).toBe(0);
 });
 
