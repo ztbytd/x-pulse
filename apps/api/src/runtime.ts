@@ -13,7 +13,7 @@ import type { Config } from './config.js';
 export async function createRuntime(config: Config, options: { role?: 'api' | 'worker' } = {}) {
   const role = options.role ?? 'api';
   const storage = config.STORAGE_MODE === 'persistent'
-    ? await (await import('@x-pulse/database')).createPersistence({ databaseUrl: config.DATABASE_URL, redisUrl: config.REDIS_URL })
+    ? await (await import('@x-pulse/database')).createPersistence({ databaseUrl: config.DATABASE_URL, redisUrl: config.REDIS_URL, databasePoolMax: config.DATABASE_POOL_MAX })
     : {
       cache: new MemoryCache(), ledger: new MemoryLedger(), snapshots: new MemorySnapshots(),
       tasks: new MemoryTasks(), keywords: new MemoryKeywords(), bookmarks: new MemoryBookmarks(),

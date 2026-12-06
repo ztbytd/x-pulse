@@ -16,6 +16,9 @@ COPY packages/scheduler/package.json ./packages/scheduler/package.json
 RUN pnpm install --frozen-lockfile
 COPY . .
 ENV NODE_ENV=production
+ARG NEXT_PUBLIC_BASE_PATH=""
+ARG RELEASE_REVISION="development"
+ENV NEXT_PUBLIC_BASE_PATH=${NEXT_PUBLIC_BASE_PATH} RELEASE_REVISION=${RELEASE_REVISION}
 RUN pnpm db:generate && pnpm build
 
 FROM base AS runtime

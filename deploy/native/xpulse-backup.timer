@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily X-Pulse database and media backup
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=xpulse-backup.service
+
+[Install]
+WantedBy=timers.target

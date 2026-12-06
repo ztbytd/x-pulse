@@ -18,6 +18,7 @@ export interface AuthConfig {
   passwordHash: string;
   sessionSecret: string;
   secureCookies: boolean;
+  cookiePath?: string;
   allowedOrigins: string[];
   demoAvailable: boolean;
 }
@@ -77,6 +78,7 @@ export function registerAuth(app: FastifyInstance, options: {
   });
 
   if (config) {
+    const cookiePath = config.cookiePath ?? '/';
     app.register(cookie);
     app.register(jwt, {
       secret: config.sessionSecret,
@@ -119,7 +121,7 @@ export function registerAuth(app: FastifyInstance, options: {
       });
       if (!accepted) throw new DomainError('INVALID_CREDENTIALS', 401, '用户名或密码不正确');
       const encoded = app.jwt.sign({ sub: config.username, jti: randomUUID(), mode, iss: issuer, aud: audience }, { expiresIn: SESSION_TTL_SECONDS });
-      reply.setCookie(SESSION_COOKIE, encoded, { path: '/', maxAge: SESSION_TTL_SECONDS, httpOnly: true, sameSite: 'lax', secure: config.secureCookies });
+      reply.setCookie(SESSION_COOKIE, encoded, { path: cookiePath, maxAge: SESSION_TTL_SECONDS, httpOnly: true, sameSite: 'lax', secure: config.secureCookies });
       return sessionBody(claimsSchema.parse(app.jwt.verify(encoded)));
     });
     app.get('/api/v1/auth/session', async request => {
@@ -131,7 +133,7 @@ export function registerAuth(app: FastifyInstance, options: {
       checkOrigin(request);
       const session = await readSession(request);
       if (session) await cache.set(`${keyPrefix}:revoked:${session.jti}`, true, Math.max(1, session.exp - Math.floor(Date.now() / 1000)));
-      reply.clearCookie(SESSION_COOKIE, { path: '/', httpOnly: true, sameSite: 'lax', secure: config.secureCookies });
+      reply.clearCookie(SESSION_COOKIE, { path: cookiePath, httpOnly: true, sameSite: 'lax', secure: config.secureCookies });
       return sessionBody(null);
     });
   } else {

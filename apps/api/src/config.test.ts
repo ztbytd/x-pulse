@@ -8,13 +8,18 @@ const configuredLogin = {
 };
 
 describe('environment configuration', () => {
+  it('bounds per-process database pools for shared hosts', () => {
+    expect(loadConfig({ DATABASE_POOL_MAX: '4' }).DATABASE_POOL_MAX).toBe(4);
+    expect(loadConfig({}).DATABASE_POOL_MAX).toBe(10);
+    for (const value of ['0', '-1', '1.5', '101', 'many']) expect(() => loadConfig({ DATABASE_POOL_MAX: value })).toThrow('DATABASE_POOL_MAX');
+  });
   it('starts in local mock memory mode without credentials', () => {
     const config = loadConfig({});
     expect(config.MOCK_MODE).toBe(true);
     expect(config.STORAGE_MODE).toBe('memory');
     expect(config.HOST).toBe('127.0.0.1');
     expect(config.monthlyLimitMicros).toBe(10_000_000);
-    expect(config.auth).toMatchObject({ username: 'admin', demoAvailable: true, secureCookies: false });
+    expect(config.auth).toMatchObject({ username: 'admin', demoAvailable: true, secureCookies: false, cookiePath: '/' });
   });
   it('parses false explicitly and requires persistent live accounting', () => {
     expect(() => loadConfig({ MOCK_MODE: 'false' })).toThrow('ADMIN_TOKEN');
@@ -35,6 +40,20 @@ describe('environment configuration', () => {
     expect(() => loadConfig({ HOST: '0.0.0.0', ADMIN_TOKEN: 'x'.repeat(32), ...configuredLogin, ALLOWED_WEB_ORIGINS: 'http://example.com' })).toThrow('HTTPS');
     for (const origin of ['*', 'https://user:pass@example.com', 'https://example.com/path', 'https://example.com?x=1']) expect(() => loadConfig({ ALLOWED_WEB_ORIGINS: origin })).toThrow('ALLOWED_WEB_ORIGINS');
     expect(loadConfig({ ALLOWED_WEB_ORIGINS: 'http://localhost:3000/,http://localhost:3000' }).auth.allowedOrigins).toEqual(['http://localhost:3000']);
+  });
+  it('accepts root or safe segment cookie paths and forwards them to auth configuration', () => {
+    for (const path of ['/', '/x-pulse', '/tools/x_pulse-2']) {
+      const config = loadConfig({ COOKIE_PATH: path });
+      expect(config.COOKIE_PATH).toBe(path);
+      expect(config.auth.cookiePath).toBe(path);
+    }
+    expect(loadConfig({ COOKIE_PATH: '' }).auth.cookiePath).toBe('/');
+    expect(loadConfig({ HOST: '0.0.0.0', ADMIN_TOKEN: 'x'.repeat(32), ...configuredLogin, COOKIE_PATH: '/x-pulse' }).auth).toMatchObject({ cookiePath: '/x-pulse', secureCookies: true, demoAvailable: false });
+  });
+  it('rejects unsafe cookie paths without silently normalizing them', () => {
+    for (const path of ['x-pulse', '/x-pulse/', '//x-pulse', '/x//pulse', '/x/../pulse', '/x/./pulse', '/x?key=value', '/x#section', '/x%2Fpulse', '/x pulse', ' /x-pulse', '/x\\pulse', '/x;other=value', '/x\r\nSet-Cookie:bad']) {
+      expect(() => loadConfig({ COOKIE_PATH: path })).toThrow('COOKIE_PATH');
+    }
   });
   it('represents budgets exactly in microdollars', () => {
     expect(loadConfig({ MONTHLY_BUDGET_USD: '0.000001' }).monthlyLimitMicros).toBe(1);

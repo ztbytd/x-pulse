@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 const chrome = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/subpath/**',
   fullyParallel: false,
   workers: 1,
   timeout: 45_000,

@@ -66,6 +66,21 @@ describe('browser administrator sessions', () => {
     const { app } = setup({ auth: { secureCookies: true } });
     expect(String((await login(app)).response.headers['set-cookie'])).toContain('Secure');
   });
+  it('uses the configured subpath for both login and logout cookies and still revokes the session', async () => {
+    const { app } = setup({ auth: { cookiePath: '/tools/x-pulse', secureCookies: true } });
+    const { response, cookie } = await login(app);
+    const attributes = (value: unknown) => String(value).split(';').map(part => part.trim());
+    expect(attributes(response.headers['set-cookie'])).toContain('Path=/tools/x-pulse');
+    expect(attributes(response.headers['set-cookie'])).not.toContain('Path=/');
+    expect(attributes(response.headers['set-cookie'])).toContain('Secure');
+    expect((await app.inject({ url: '/api/v1/auth/session', headers: { cookie } })).json().authenticated).toBe(true);
+    const loggedOut = await app.inject({ method: 'POST', url: '/api/v1/auth/logout', headers: { cookie, origin } });
+    expect(loggedOut.statusCode).toBe(200);
+    expect(attributes(loggedOut.headers['set-cookie'])).toContain('Path=/tools/x-pulse');
+    expect(attributes(loggedOut.headers['set-cookie'])).not.toContain('Path=/');
+    expect(String(loggedOut.headers['set-cookie'])).toContain('Expires=Thu, 01 Jan 1970');
+    expect((await app.inject({ url: '/api/v1/auth/session', headers: { cookie } })).json().authenticated).toBe(false);
+  });
 
   it('rejects a tampered, expired, or wrong-mode cookie', async () => {
     const { app } = setup();

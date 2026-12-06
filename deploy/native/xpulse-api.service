@@ -1,0 +1,40 @@
+[Unit]
+Description=X-Pulse API
+Wants=network-online.target xpulse-redis.service
+After=network-online.target postgresql.service xpulse-redis.service
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=xpulse
+Group=xpulse
+WorkingDirectory=/opt/xpulse/current
+Environment=NODE_ENV=production
+EnvironmentFile=/etc/xpulse/xpulse.env
+ExecStart=/opt/xpulse/runtime/node/bin/node --max-old-space-size=64 apps/api/dist/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=90
+TimeoutStopSec=180
+KillSignal=SIGTERM
+MemoryMax=128M
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/xpulse/uploads
+InaccessiblePaths=-/etc/xpulse/redis.conf -/var/lib/xpulse/redis -/var/backups/xpulse
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xpulse-api
+
+[Install]
+WantedBy=multi-user.target

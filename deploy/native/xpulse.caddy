@@ -1,0 +1,5 @@
+# Import inside the existing HTTPS site block. Preserve the complete prefix.
+@xpulse path /x-pulse /x-pulse/*
+handle @xpulse {
+    reverse_proxy 127.0.0.1:3210
+}

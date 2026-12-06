@@ -16,11 +16,13 @@ const envSchema = z.object({
   ADMIN_PASSWORD_HASH: z.string().regex(/^\$2[aby]\$(?:1[0-6])\$[./A-Za-z0-9]{53}$/).optional(),
   SESSION_SECRET: z.string().min(32).optional(),
   COOKIE_SECURE: flag.optional(),
+  COOKIE_PATH: z.string().max(1024).refine(value => value === '/' || /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(value)).default('/'),
   ALLOWED_WEB_ORIGINS: z.string().optional(),
   CACHE_TTL_SECONDS: z.coerce.number().int().min(30).max(86400).default(900),
   DEFAULT_WOEID: z.coerce.number().int().positive().max(2_147_483_647).default(1),
   MONTHLY_BUDGET_USD: z.string().regex(/^\d{1,6}(\.\d{1,6})?$/).default('10'),
   DATABASE_URL: z.string().default('postgresql://xpulse:xpulse_dev@127.0.0.1:15432/xpulse?schema=public'),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   REDIS_URL: z.string().default('redis://127.0.0.1:16379'),
   UPLOAD_DIR: z.string().min(1).optional(),
   TWITTERAPI_IO_KEY: z.string().trim().min(1).optional(),
@@ -78,7 +80,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     username: config.ADMIN_USERNAME ?? 'admin',
     passwordHash: config.ADMIN_PASSWORD_HASH ?? (demoPasswordHash ??= hashSync('xpulse-demo', 10)),
     sessionSecret: config.SESSION_SECRET ?? randomBytes(32).toString('hex'),
-    secureCookies, allowedOrigins, demoAvailable: !hasConfiguredLogin && loopback && config.MOCK_MODE,
+    secureCookies, cookiePath: config.COOKIE_PATH, allowedOrigins, demoAvailable: !hasConfiguredLogin && loopback && config.MOCK_MODE,
   };
   const [whole = '0', fraction = ''] = config.MONTHLY_BUDGET_USD.split('.');
   return { ...config, auth, monthlyLimitMicros: Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0')) };

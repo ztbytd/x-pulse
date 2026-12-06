@@ -1,0 +1,38 @@
+[Unit]
+Description=X-Pulse private Redis
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=xpulse
+Group=xpulse
+WorkingDirectory=/var/lib/xpulse/redis
+RuntimeDirectory=xpulse-redis
+RuntimeDirectoryMode=0700
+ExecStart=/opt/xpulse/runtime/redis/bin/redis-server /etc/xpulse/redis.conf --supervised no --daemonize no
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=90
+TimeoutStopSec=90
+KillSignal=SIGTERM
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/xpulse/redis /run/xpulse-redis
+InaccessiblePaths=-/etc/xpulse/xpulse.env -/var/lib/xpulse/uploads -/var/backups/xpulse
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=xpulse-redis
+
+[Install]
+WantedBy=multi-user.target

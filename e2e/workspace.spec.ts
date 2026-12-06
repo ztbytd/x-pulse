@@ -54,7 +54,7 @@ test('persists a draft, validates URL strategy, and publishes only once', async 
   await page.getByRole('button', { name: '演示发布', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
   await page.getByRole('button', { name: '发布记录', exact: true }).click();
-  await expect(page.locator('.queue-item').filter({ hasText: '阶段二草稿测试' })).toContainText('已发布');
+  await expect(page.locator('.queue-item').filter({ hasText: '草稿回归测试' })).toContainText('已发布');
   await page.reload();
   await expect(page.getByRole('button', { name: '已提交 · 查看记录', exact: true })).toBeDisabled();
 });

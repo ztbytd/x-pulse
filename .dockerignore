@@ -13,3 +13,5 @@ uploads
 backups
 test-results
 playwright-report
+apps/web/public/release.json
+release-artifacts

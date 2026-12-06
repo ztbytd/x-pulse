@@ -1,10 +1,12 @@
 import type { NextConfig } from 'next';
 import { config as dotenv } from 'dotenv';
 import { fileURLToPath } from 'node:url';
+import { validateBasePath } from './src/lib/paths';
 
 dotenv({ path: fileURLToPath(new URL('../../.env', import.meta.url)), quiet: true });
 
 const config: NextConfig = {
+  basePath: validateBasePath(process.env.NEXT_PUBLIC_BASE_PATH),
   poweredByHeader: false,
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   async headers() {

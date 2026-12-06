@@ -2,7 +2,11 @@ name: x-pulse-production
 
 x-application: &application
   image: x-pulse:local
-  build: .
+  build:
+    context: .
+    args:
+      NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
+      RELEASE_REVISION: ${RELEASE_REVISION:-development}
   env_file: ${APP_ENV_FILE:-.env.production}
   environment: &application-environment
     HOST: 0.0.0.0
@@ -78,11 +82,12 @@ services:
     working_dir: /app/apps/web
     environment:
       API_BASE_URL: http://api:4000
+      NEXT_PUBLIC_BASE_PATH: ${NEXT_PUBLIC_BASE_PATH:-}
     command: ["node", "node_modules/next/dist/bin/next", "start", "--hostname", "0.0.0.0", "--port", "3000"]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000'+(process.env.NEXT_PUBLIC_BASE_PATH||'')+'/login').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 12
