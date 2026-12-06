@@ -108,4 +108,19 @@ describe('same-origin API proxy', () => {
     expect(response.headers.get('x-internal-debug')).toBeNull();
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
   });
+  it('allows same-origin OAuth configuration and start while reserving callback for its dedicated route', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ available: true }));
+    for (const [method, segments, body] of [
+      ['GET', ['v1', 'settings', 'oauth', 'x'], undefined],
+      ['PUT', ['v1', 'settings', 'oauth', 'x'], '{}'],
+      ['DELETE', ['v1', 'settings', 'oauth', 'x'], '{"confirm":true}'],
+      ['POST', ['v1', 'settings', 'oauth', 'x', 'start'], '{}'],
+    ] as const) {
+      expect((await proxyRequest(request(method, `/api/backend/${segments.join('/')}`, body), [...segments], { fetcher })).status).toBe(200);
+    }
+    expect((await proxyRequest(request(), ['v1', 'oauth', 'x', 'callback'], { fetcher })).status).toBe(404);
+    const before = fetcher.mock.calls.length;
+    expect((await proxyRequest(request('POST', '/api/backend/v1/settings/oauth/x/start', '{}', { 'Sec-Fetch-Site': 'cross-site' }), ['v1', 'settings', 'oauth', 'x', 'start'], { fetcher })).status).toBe(403);
+    expect(fetcher.mock.calls.length).toBe(before);
+  });
 });

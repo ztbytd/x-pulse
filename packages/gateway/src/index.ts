@@ -3,6 +3,7 @@ export { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester } from
 import { z } from 'zod';
 import { DomainError, type FeedQuery, type Post, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
 export * from './managed.js';
+export * from './x-oauth2.js';
 const count = z.number().int().nonnegative().safe();
 const tweetSchema = z.object({
     id: z.string().min(1), text: z.string(),
@@ -154,15 +155,17 @@ export class XOfficialWriter implements WriteAdapter {
     readonly mediaMetadataCostMicros?: number;
     private readonly client: TweetClient;
     constructor(options: {
-        appKey: string;
-        appSecret: string;
-        accessToken: string;
-        accessSecret: string;
+        appKey?: string;
+        appSecret?: string;
+        accessToken?: string;
+        accessSecret?: string;
+        bearerToken?: string;
         textCostMicros: number;
         urlCostMicros: number;
         mediaUploadCostMicros?: number;
         mediaMetadataCostMicros?: number;
         client?: TweetClient;
+        fetcher?: typeof fetch;
     }) {
         this.textCostMicros = positivePrice(options.textCostMicros);
         this.urlCostMicros = positivePrice(options.urlCostMicros);
@@ -171,16 +174,30 @@ export class XOfficialWriter implements WriteAdapter {
                 throw new Error('Media prices must be nonnegative integer microdollars');
         this.mediaUploadCostMicros = options.mediaUploadCostMicros;
         this.mediaMetadataCostMicros = options.mediaMetadataCostMicros;
-        if (![options.appKey, options.appSecret, options.accessToken, options.accessSecret].every(value => value.trim())) {
-            throw new Error('All four X OAuth 1.0a credentials are required');
+        if (options.bearerToken !== undefined ? !/^\S+$/.test(options.bearerToken) : ![options.appKey, options.appSecret, options.accessToken, options.accessSecret].every(value => value?.trim())) {
+            throw new Error('A valid X OAuth 2.0 user token or all four OAuth 1.0a credentials are required');
         }
         if (options.client) {
             this.client = options.client;
         }
+        else if (options.bearerToken) {
+            const token = options.bearerToken;
+            // OAuth 2.0 user tokens use the same v2 endpoints for posts, media and ALT.
+            // Never retry an uncertain write or follow a redirect carrying a token.
+            const post = async <T>(path: string, body: unknown): Promise<T> => {
+                const response = await (options.fetcher ?? fetch)(`https://api.x.com/2/${path}`, {
+                    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+                    body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(10_000),
+                });
+                if (!response.ok) throw { code: response.status };
+                return response.json() as Promise<T>;
+            };
+            this.client = { tweet: input => post('tweets', input), uploadImage: body => post('media/upload', body), createMediaMetadata: body => post('media/metadata', body) };
+        }
         else {
             const api = new TwitterApi({
-                appKey: options.appKey, appSecret: options.appSecret,
-                accessToken: options.accessToken, accessSecret: options.accessSecret,
+                appKey: options.appKey!, appSecret: options.appSecret!,
+                accessToken: options.accessToken!, accessSecret: options.accessSecret!,
             }).v2;
             this.client = { tweet: input => api.post('tweets', input, { timeout: 10000 }), uploadImage: (body, options) => api.post('media/upload', body, options), createMediaMetadata: (body, options) => api.post('media/metadata', body, options) };
         }

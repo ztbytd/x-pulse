@@ -8,6 +8,7 @@ import { z } from 'zod';
 
 export const SESSION_COOKIE = 'xpulse_session';
 export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+export const X_OAUTH_CALLBACK_PATH = '/api/v1/oauth/x/callback';
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const MAX_LOGIN_FAILURES = 5;
 const issuer = 'x-pulse';
@@ -147,13 +148,28 @@ export function registerAuth(app: FastifyInstance, options: {
     reply.header('Cache-Control', 'no-store');
     const path = request.url.split('?')[0];
     if (['/api/v1/auth/session', '/api/v1/auth/login', '/api/v1/auth/logout'].includes(path!)) return;
-    if (hasBearer(request)) return;
+    const oauthCallback = path === X_OAUTH_CALLBACK_PATH && request.method === 'GET';
+    if (hasBearer(request) && !oauthCallback) return;
     if (!config && !options.adminToken) return;
     const claims = config ? await readSession(request) : null;
     if (!claims) {
       reply.header('WWW-Authenticate', 'Bearer');
       throw new DomainError('UNAUTHORIZED', 401, '需要有效的管理员登录会话');
     }
-    checkCookieRequest(request);
+    // X redirects with a top-level GET and a SameSite=Lax session cookie. Only
+    // this exact handler may accept cross-site navigation; state + PKCE and the
+    // verified session binding are checked before a token exchange.
+    if (!oauthCallback) checkCookieRequest(request);
   });
+
+  return {
+    async browserBinding(request: FastifyRequest, allowCallback = false): Promise<string> {
+      if (!config || !await readSession(request)) throw new DomainError('UNAUTHORIZED', 401, '请登录工作台后重新连接 X。');
+      const isCallback = allowCallback && request.method === 'GET' && request.url.split('?')[0] === X_OAUTH_CALLBACK_PATH;
+      if (!isCallback) checkCookieRequest(request);
+      const encoded = app.parseCookie(request.headers.cookie ?? '')[SESSION_COOKIE];
+      if (!encoded) throw new DomainError('UNAUTHORIZED', 401, '请登录工作台后重新连接 X。');
+      return createHash('sha256').update(encoded).digest('hex');
+    },
+  };
 }

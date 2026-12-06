@@ -19,6 +19,8 @@ const paths: Array<[RegExp, readonly string[]]> = [
   [/^v1\/settings\/test-connection$/, ['POST']],
   [/^v1\/settings\/credentials$/, ['GET']],
   [/^v1\/settings\/credentials\/(twitterapi_io|x_official)$/, ['GET', 'PUT', 'DELETE']],
+  [/^v1\/settings\/oauth\/x$/, ['GET', 'PUT', 'DELETE']],
+  [/^v1\/settings\/oauth\/x\/start$/, ['POST']],
 ];
 
 function failure(status: number, code: string, message: string) {

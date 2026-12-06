@@ -54,6 +54,7 @@ MASTER_KEY=<固定64位十六进制密钥>
 COOKIE_SECURE=true
 COOKIE_PATH=/x-pulse
 ALLOWED_WEB_ORIGINS=https://<实际域名>
+X_OAUTH2_REDIRECT_URI=https://<实际域名>/x-pulse/oauth/x/callback
 MONTHLY_BUDGET_USD=10
 CACHE_TTL_SECONDS=900
 BACKUP_DIR=/var/backups/xpulse

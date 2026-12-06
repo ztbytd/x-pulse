@@ -90,6 +90,8 @@ pnpm auth:hash
 
 凭据可由环境变量提供，也可在设置页保存完整新值。清除操作会禁用对应服务，包括其环境变量回退；重新保存完整凭据后恢复。请将主密钥与数据库一并纳入备份安排；更换主密钥后，原加密记录需要原密钥或重新录入。
 
+新建 X 应用通过 OAuth 2.0 授权。设置 `X_OAUTH2_REDIRECT_URI` 后，在设置页保存 Client ID / Client Secret，再连接 X 账号；服务端自动管理用户令牌续期。具体字段和当前部署的回调地址见 [OAuth 2.0 配置](docs/x-oauth2.md)。旧应用的 OAuth 1.0a 配置保留兼容。
+
 真实模式需要：
 
 1. `MOCK_MODE=false`、`STORAGE_MODE=persistent`。

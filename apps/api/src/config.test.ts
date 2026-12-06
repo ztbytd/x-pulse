@@ -80,4 +80,18 @@ describe('environment configuration', () => {
     const invalid = 'not-a-valid-secret-key';
     try { loadConfig({ MASTER_KEY: invalid }); } catch (error) { expect(String(error)).toContain('MASTER_KEY'); expect(String(error)).not.toContain(invalid); }
   });
+  it('validates OAuth callback origin and the exact cookie-scoped path without exposing invalid values', () => {
+    expect(loadConfig({ X_OAUTH2_REDIRECT_URI: 'http://localhost:3000/oauth/x/callback' }).X_OAUTH2_REDIRECT_URI).toBe('http://localhost:3000/oauth/x/callback');
+    expect(loadConfig({ ...configuredLogin, COOKIE_PATH: '/x-pulse', X_OAUTH2_REDIRECT_URI: 'https://xpulse.example.com/x-pulse/oauth/x/callback' }).X_OAUTH2_REDIRECT_URI).toBe('https://xpulse.example.com/x-pulse/oauth/x/callback');
+    for (const value of [
+      'http://example.com/oauth/x/callback', 'https://user:secret@xpulse.example.com/oauth/x/callback',
+      'https://xpulse.example.com/oauth/x/callback?secret=value', 'https://xpulse.example.com/oauth/x/callback#secret',
+      'https://xpulse.example.com/other/callback', 'https://xpulse.example.com/other/../oauth/x/callback',
+      'https://untrusted.example/oauth/x/callback', 'https://xpulse.example.com/x-pulse/oauth/x/callback',
+    ]) {
+      try { loadConfig({ ...configuredLogin, X_OAUTH2_REDIRECT_URI: value }); throw new Error('Expected invalid redirect'); }
+      catch (error) { expect(String(error)).toContain('X_OAUTH2_REDIRECT_URI'); expect(String(error)).not.toContain(value); }
+    }
+    expect(() => loadConfig({ ...configuredLogin, COOKIE_PATH: '/x-pulse', X_OAUTH2_REDIRECT_URI: 'https://xpulse.example.com/oauth/x/callback' })).toThrow('X_OAUTH2_REDIRECT_URI');
+  });
 });

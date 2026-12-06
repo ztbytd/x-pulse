@@ -4,6 +4,7 @@ import {
   type FeedQuery, type ReadAdapter, type WriteAdapter,
 } from '@x-pulse/core';
 import { TwitterApiIoReader, XOfficialWriter } from './index.js';
+import type { XOAuth2Service } from './x-oauth2.js';
 
 function checkPrice(value: number, zeroAllowed = false): number {
   if (!Number.isSafeInteger(value) || value < (zeroAllowed ? 0 : 1)) throw new DomainError('INVALID_PRICE', 422, '服务费率需要是明确配置的整数微美元。');
@@ -43,8 +44,10 @@ export interface ManagedWritePricing {
 }
 export interface ManagedWriteOptions {
   vault: CredentialVault;
+  oauth2?: XOAuth2Service;
   pricing: ManagedWritePricing;
   writerFactory?: (credentials: CredentialValues['x_official'], pricing: ManagedWritePricing) => WriteAdapter;
+  oauth2WriterFactory?: (accessToken: string, pricing: ManagedWritePricing) => WriteAdapter;
 }
 export class ManagedWriteAdapter implements WriteAdapter {
   readonly mode = 'live' as const;
@@ -58,9 +61,16 @@ export class ManagedWriteAdapter implements WriteAdapter {
     this.mediaUploadCostMicros = checkPrice(options.pricing.mediaUploadCostMicros, true);
     this.mediaMetadataCostMicros = checkPrice(options.pricing.mediaMetadataCostMicros, true);
   }
-  async ensureReady(): Promise<void> { await this.options.vault.require('x_official'); }
+  async ensureReady(): Promise<void> {
+    if (await this.options.oauth2?.hasClient()) { await this.options.oauth2!.accessToken(); return; }
+    await this.options.vault.require('x_official');
+  }
   async snapshot(): Promise<WriteAdapter> { return this.writer(); }
   private async writer(): Promise<WriteAdapter> {
+    if (await this.options.oauth2?.hasClient()) {
+      const accessToken = await this.options.oauth2!.accessToken();
+      return this.options.oauth2WriterFactory?.(accessToken, this.options.pricing) ?? new XOfficialWriter({ bearerToken: accessToken, ...this.options.pricing });
+    }
     const credentials = await this.options.vault.require('x_official');
     return this.options.writerFactory?.(credentials, this.options.pricing) ?? new XOfficialWriter({ ...credentials, ...this.options.pricing });
   }
@@ -80,10 +90,12 @@ export class ManagedWriteAdapter implements WriteAdapter {
 export interface IdentityClient { getMe(): Promise<{ data: { username: string } }> }
 export interface ConnectionTesterOptions {
   vault: CredentialVault;
+  oauth2?: XOAuth2Service;
   readCostMicros?: number;
   xCostMicros?: number;
   fetcher?: typeof fetch;
   identityClientFactory?: (credentials: CredentialValues['x_official']) => IdentityClient;
+  oauth2IdentityClientFactory?: (accessToken: string) => IdentityClient;
 }
 export class ManagedConnectionTester {
   constructor(private readonly options: ConnectionTesterOptions) {}
@@ -94,6 +106,7 @@ export class ManagedConnectionTester {
   }
   async ensureReady(provider: CredentialProvider): Promise<void> {
     this.maxCostMicros(provider);
+    if (provider === 'x_official' && await this.options.oauth2?.hasClient()) { await this.options.oauth2!.accessToken(); return; }
     await this.options.vault.require(provider);
   }
   async test(provider: CredentialProvider): Promise<{ handle?: string }> {
@@ -108,6 +121,21 @@ export class ManagedConnectionTester {
         if (!data || typeof data !== 'object' || !('recharge_credits' in data) || typeof data.recharge_credits !== 'number' || !Number.isFinite(data.recharge_credits)) throw new Error('Invalid connection response');
         return {};
       } catch { throw new DomainError('CONNECTION_FAILED', 502, '读取服务连接未验证成功。'); }
+    }
+    if (await this.options.oauth2?.hasClient()) {
+      const accessToken = await this.options.oauth2!.accessToken();
+      try {
+        const client = this.options.oauth2IdentityClientFactory?.(accessToken) ?? {
+          getMe: async () => {
+            const response = await (this.options.fetcher ?? fetch)('https://api.x.com/2/users/me', { headers: { Authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(10_000), redirect: 'error' });
+            if (!response.ok) throw new Error('Identity request failed');
+            return response.json() as Promise<{ data: { username: string } }>;
+          },
+        };
+        const result = await client.getMe();
+        if (!/^[A-Za-z0-9_]{1,64}$/.test(result.data.username)) throw new Error('Invalid connection response');
+        return { handle: result.data.username };
+      } catch { throw new DomainError('CONNECTION_FAILED', 502, 'X 官方服务连接未验证成功。'); }
     }
     const credentials = await this.options.vault.require(provider);
     try {

@@ -39,6 +39,14 @@ const envSchema = z.object({
   X_APP_SECRET: z.string().trim().min(1).optional(),
   X_ACCESS_TOKEN: z.string().trim().min(1).optional(),
   X_ACCESS_SECRET: z.string().trim().min(1).optional(),
+  X_OAUTH2_REDIRECT_URI: z.string().max(2048).refine(value => {
+    try {
+      const url = new URL(value);
+      const localHttp = url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+      return (url.protocol === 'https:' || localHttp) && !url.username && !url.password && !url.search && !url.hash
+        && value === url.href && /^\/(?:[A-Za-z0-9_-]+\/)*oauth\/x\/callback$/.test(url.pathname);
+    } catch { return false; }
+  }).optional(),
 });
 
 let demoPasswordHash: string | undefined;
@@ -75,6 +83,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const secureCookies = config.COOKIE_SECURE ?? requiresConfiguredLogin;
   if (requiresConfiguredLogin && !secureCookies) throw new Error('真实模式或非本地监听需要 COOKIE_SECURE=true。');
   const allowedOrigins = parseOrigins(config.ALLOWED_WEB_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000');
+  if (config.X_OAUTH2_REDIRECT_URI) {
+    const redirect = new URL(config.X_OAUTH2_REDIRECT_URI);
+    const expectedPath = `${config.COOKIE_PATH === '/' ? '' : config.COOKIE_PATH}/oauth/x/callback`;
+    if (!allowedOrigins.includes(redirect.origin) || redirect.pathname !== expectedPath) {
+      throw new Error('X_OAUTH2_REDIRECT_URI 必须使用允许的工作台来源及 COOKIE_PATH 下的 /oauth/x/callback。');
+    }
+  }
   if (requiresConfiguredLogin && allowedOrigins.some(value => new URL(value).protocol !== 'https:')) throw new Error('真实模式或非本地监听的 ALLOWED_WEB_ORIGINS 必须使用 HTTPS。');
   const auth: AuthConfig = {
     username: config.ADMIN_USERNAME ?? 'admin',

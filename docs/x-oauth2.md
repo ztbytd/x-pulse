@@ -1,0 +1,38 @@
+# X OAuth 2.0 配置
+
+新建 X 应用使用 OAuth 2.0 Authorization Code Flow with PKCE。X-Pulse 的服务端保存 Client Secret，应用类型选择 **Web app, automated app or bot**。
+
+## 当前部署
+
+| X 开发者控制台字段 | 填写内容 |
+| --- | --- |
+| App permissions | Read and write；新应用实际由 OAuth 2.0 scope 决定权限 |
+| Request email from users | 关闭 |
+| Type of app | Web app, automated app or bot |
+| Callback URI / redirect URL | `https://112.74.52.169/x-pulse/oauth/x/callback` |
+| Website URL | `https://112.74.52.169/x-pulse/` |
+
+在 [X 开发者控制台](https://console.x.com/) 保存认证设置后，在 **Keys and Tokens** 获取 OAuth 2.0 的 **Client ID** 和 **Client Secret**。登录 [X-Pulse 系统设置](https://112.74.52.169/x-pulse/settings)，将两项填入 OAuth 2.0 区域并保存，再点击 **连接 X 账号**。在 X 页面确认账号和权限，完成后返回设置页。
+
+系统申请 `tweet.read tweet.write users.read offline.access media.write`，分别用于帖子读取与发布、用户上下文、授权续期和图片上传。授权接口不自动读取账号信息或发帖。是否执行真实发布仍由服务端 `MOCK_MODE` 和预算配置决定。
+
+## 部署配置
+
+API、Worker 共用以下环境变量，并使用同一 PostgreSQL、Redis 和固定主密钥：
+
+```ini
+MASTER_KEY=<64位十六进制主密钥>
+X_OAUTH2_REDIRECT_URI=https://112.74.52.169/x-pulse/oauth/x/callback
+```
+
+回调地址与 X 控制台登记值必须逐字一致，包括 `/x-pulse` 前缀。更换域名或前缀时，同时修改服务端配置和 X 控制台。只有根路径或本地开发时，才使用对应的根路径或本地回调。
+
+Client Secret、Access Token 和 Refresh Token 加密保存在现有 `system_settings` 表的独立记录中，无需新增表。PKCE 使用 S256；临时授权状态绑定管理员会话且只能消费一次。令牌续期使用共享 Redis 锁，API 与 Worker 同时需要续期时避免重复兑换轮换令牌。
+
+替换 Client ID/Secret 后需要重新授权；断开连接会清除本地 OAuth 2.0 配置和令牌。已选择 OAuth 2.0 后，清除或失效不会自动启用旧 OAuth 1.0a 凭据。需要在 X 端撤销授权时，通过 X 的已连接应用管理操作。
+
+## 验证范围
+
+自动化测试使用注入的 X 授权服务，覆盖授权码兑换、state 过期/重放/会话绑定、刷新轮换与并发、权限不足、授权失效和错误脱敏。正式账号授权需由管理员在 X 页面完成；真实发帖联调需另行配置已核实的费率和预算。
+
+参考：[OAuth 2.0 应用配置与权限](https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code)、[用户授权流程](https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token)。

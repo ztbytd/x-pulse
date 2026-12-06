@@ -7,6 +7,7 @@ import { api, post, errorMessage } from '../../../lib/api';
 import type { CredentialOverview, CredentialProvider, CredentialStatus, Preferences, Settings } from '../../../lib/types';
 import { usd } from '../../../lib/format';
 import { PageHeading, ErrorNotice, Loading } from '../../../components/ui';
+import { XOAuthSettings } from '../../../components/x-oauth-settings';
 
 type Notice = { error: boolean; message: string };
 const providers: { provider: CredentialProvider; name: string; description: string; fields: { key: string; label: string }[] }[] = [
@@ -96,8 +97,10 @@ export default function SettingsPage() {
       <div className="settings-grid">
         <section className="panel credentials-panel"><div className="panel-heading"><h2><KeyRound size={18}/>服务凭据管理</h2></div>
           {credentials.isPending ? <Loading label="正在读取凭据状态…"/> : credentials.error ? <ErrorNotice message={errorMessage(credentials.error)} retry={() => void credentials.refetch()}/> : credentials.data && <>
-            <div className="settings-note"><ShieldCheck size={17}/><span>{credentials.data.masterKeyConfigured ? '主密钥已配置，新凭据使用 AES-256-GCM 加密保存，仅显示末 4 位。' : '保存凭据需要先在服务端配置 MASTER_KEY（64 位十六进制）。主密钥不通过页面设置。'}</span></div>
-            {providers.map(item => <CredentialForm key={item.provider} item={item} status={credentials.data.providers[item.provider]} masterKeyConfigured={credentials.data.masterKeyConfigured} mode={settings.data.mode} testCostMicros={item.provider === 'twitterapi_io' ? settings.data.pricing.readConnectionCostMicros : settings.data.pricing.xConnectionCostMicros} onChanged={credentialsChanged}/>)}
+            <div className="settings-note"><ShieldCheck size={17}/><span>{credentials.data.masterKeyConfigured ? '主密钥已配置，新凭据使用 AES-256-GCM 加密保存。' : '保存凭据需要先在服务端配置 MASTER_KEY（64 位十六进制）。主密钥不通过页面设置。'}</span></div>
+            <CredentialForm item={providers[0]!} status={credentials.data.providers.twitterapi_io} masterKeyConfigured={credentials.data.masterKeyConfigured} mode={settings.data.mode} testCostMicros={settings.data.pricing.readConnectionCostMicros} onChanged={credentialsChanged}/>
+            <XOAuthSettings mode={settings.data.mode}/>
+            <details style={{ marginTop: 20 }}><summary style={{ cursor: 'pointer', fontSize: 14 }}>旧版 OAuth 1.0a 配置（仅适用于已启用的旧应用）</summary><CredentialForm item={providers[1]!} status={credentials.data.providers.x_official} masterKeyConfigured={credentials.data.masterKeyConfigured} mode={settings.data.mode} testCostMicros={settings.data.pricing.xConnectionCostMicros} onChanged={credentialsChanged}/></details>
           </>}
         </section>
         <section className="panel"><div className="panel-heading"><h2><SlidersHorizontal size={18}/>查询默认设置</h2></div><form className="settings-form" onSubmit={submit}>

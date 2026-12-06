@@ -19,6 +19,7 @@ import { registerProductRoutes, type ProductRouteOptions } from './product-route
 import { registerMediaRoutes } from './media-routes.js';
 import { registerScheduleRoutes } from './schedule-routes.js';
 import { registerCredentialRoutes, type CredentialRouteOptions } from './credential-routes.js';
+import { registerOAuthRoutes, type OAuthRouteOptions } from './oauth-routes.js';
 
 export interface RuntimeSettings {
   storageMode: 'memory' | 'persistent';
@@ -45,6 +46,7 @@ export interface AppOptions {
   media?: MediaStore;
   scheduler?: SchedulerService;
   credentials?: CredentialRouteOptions;
+  xOAuth2?: OAuthRouteOptions['service'];
 }
 
 const queryBoolean = z.enum(['true', 'false']).transform((value) => value === 'true');
@@ -96,11 +98,19 @@ export function buildApp(options: AppOptions) {
   }
   const app = Fastify({
     bodyLimit: 1_048_576,
-    logger: options.logger ? { redact: ['req.headers.authorization', 'req.headers.cookie'] } : false,
+    logger: options.logger ? {
+      redact: ['req.headers.authorization', 'req.headers.cookie'],
+      serializers: {
+        req(request) {
+          // OAuth authorization codes and state must never enter access logs.
+          return { method: request.method, url: request.url?.split('?')[0], hostname: request.hostname, remoteAddress: request.ip };
+        },
+      },
+    } : false,
     trustProxy: false,
   });
   const refreshWindows = new Map<string, { startedAt: number; count: number }>();
-  registerAuth(app, { config: options.auth, cache: options.authCache ?? new MemoryCache(), mode: options.mode, adminToken: options.adminToken });
+  const auth = registerAuth(app, { config: options.auth, cache: options.authCache ?? new MemoryCache(), mode: options.mode, adminToken: options.adminToken });
 
   function limitRefresh(request: FastifyRequest, force: boolean) {
     if (!force) return;
@@ -138,6 +148,7 @@ export function buildApp(options: AppOptions) {
   if (options.media) registerMediaRoutes(app, { media: options.media, mode: options.mode });
   if (options.scheduler) registerScheduleRoutes(app, { service: options.scheduler, mode: options.mode });
   if (options.credentials) registerCredentialRoutes(app, options.credentials);
+  if (options.xOAuth2) registerOAuthRoutes(app, { service: options.xOAuth2, browserBinding: auth.browserBinding });
 
   app.get('/api/v1/settings', async () => {
     const settings = options.settings ?? {
@@ -148,13 +159,20 @@ export function buildApp(options: AppOptions) {
     };
     const preferences = options.product ? await options.product.preferences.get(options.mode) : null;
     const credentialStatuses = options.credentials ? await options.credentials.vault.statuses() : undefined;
+    const oauthStatus = options.xOAuth2 ? await options.xOAuth2.status() : undefined;
+    const useOAuth2 = options.xOAuth2 ? await options.xOAuth2.hasClient() : false;
+    const credentialsConfigured = {
+      twitterapi_io: credentialStatuses?.twitterapi_io.configured ?? settings.credentialsConfigured.twitterapi_io,
+      x_official: useOAuth2 ? Boolean(oauthStatus?.authorized) : credentialStatuses?.x_official.configured ?? settings.credentialsConfigured.x_official,
+    };
     return {
       ...settings, mode: options.mode,
-      ...(credentialStatuses ? { credentialsConfigured: { twitterapi_io: credentialStatuses.twitterapi_io.configured, x_official: credentialStatuses.x_official.configured }, masterKeyConfigured: options.credentials!.vault.masterKeyConfigured } : {}),
+      credentialsConfigured,
+      ...(credentialStatuses ? { masterKeyConfigured: options.credentials!.vault.masterKeyConfigured } : {}),
       cacheTtlSeconds: options.feed.cacheTtlSeconds,
       monthlyBudgetUsd: options.budget.monthlyLimitMicros / 1_000_000,
       defaultWoeid: preferences?.defaultWoeid ?? settings.defaultWoeid,
-      capabilities: { media: Boolean(options.media), scheduling: Boolean(options.scheduler), drafts: Boolean(options.product), bookmarks: Boolean(options.product), polling: Boolean(options.scheduler) },
+      capabilities: { media: Boolean(options.media), scheduling: Boolean(options.scheduler), drafts: Boolean(options.product), bookmarks: Boolean(options.product), polling: Boolean(options.scheduler), oauth2: Boolean(options.xOAuth2) },
       auth: { demoAvailable: options.auth?.demoAvailable ?? false, cookieSecure: options.auth?.secureCookies ?? false },
       preferencesScope: options.settings?.storageMode === 'persistent' ? 'shared-database' : 'single-process',
     };

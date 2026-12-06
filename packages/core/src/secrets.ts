@@ -13,8 +13,8 @@ export const credentialFields = {
 
 /** Values are opaque encrypted records; implementations must not accept plaintext. */
 export interface SecretStore {
-  get(provider: CredentialProvider): Promise<string | null>;
-  set(provider: CredentialProvider, encryptedRecord: string): Promise<void>;
+  get(provider: string): Promise<string | null>;
+  set(provider: string, encryptedRecord: string): Promise<void>;
 }
 
 export interface CredentialStatus {
@@ -45,14 +45,14 @@ export class CredentialCipher {
     if (!/^[a-fA-F0-9]{64}$/.test(masterKey)) throw new DomainError('INVALID_MASTER_KEY', 422, 'MASTER_KEY 需要为 64 位十六进制字符串。');
     this.key = Buffer.from(masterKey, 'hex');
   }
-  encrypt(provider: CredentialProvider, field: string, value: string): string {
+  encrypt(provider: string, field: string, value: string): string {
     const nonce = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce);
     cipher.setAAD(Buffer.from(`x-pulse:credential:v1:${provider}:${field}`, 'utf8'));
     const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
     return ['v1', nonce.toString('base64url'), cipher.getAuthTag().toString('base64url'), encrypted.toString('base64url')].join('.');
   }
-  decrypt(provider: CredentialProvider, field: string, envelope: string): string {
+  decrypt(provider: string, field: string, envelope: string): string {
     try {
       const parts = envelope.split('.');
       if (parts.length !== 4 || parts[0] !== 'v1' || parts.slice(1).some(value => !/^[A-Za-z0-9_-]+$/.test(value))) throw new Error('Invalid envelope');

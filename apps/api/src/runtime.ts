@@ -6,7 +6,7 @@ import {
   MemoryBookmarks, MemoryDrafts, MemoryPreferences, MemoryScheduledPosts,
   MemorySecrets, CredentialVault, FilesystemMediaStore, type UserPreferences,
 } from '@x-pulse/core';
-import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester } from '@x-pulse/gateway';
+import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester, XOAuth2Service } from '@x-pulse/gateway';
 import { createScheduling } from '@x-pulse/scheduler';
 import type { Config } from './config.js';
 
@@ -30,11 +30,12 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
         x_official: { appKey: config.X_APP_KEY, appSecret: config.X_APP_SECRET, accessToken: config.X_ACCESS_TOKEN, accessSecret: config.X_ACCESS_SECRET },
       },
     });
+    const xOAuth2 = new XOAuth2Service({ store: storage.secrets, cache: storage.cache, masterKey: config.MASTER_KEY, redirectUri: config.X_OAUTH2_REDIRECT_URI });
     const reader = config.MOCK_MODE ? new MockReadAdapter() : new ManagedReadAdapter({
       vault, readPageCostMicros: config.READ_PAGE_COST_MICROS!, trendsRequestCostMicros: config.TRENDS_REQUEST_COST_MICROS!,
     });
     const writer = config.MOCK_MODE ? new MockWriteAdapter() : new ManagedWriteAdapter({
-      vault, pricing: { textCostMicros: config.X_TEXT_COST_MICROS!, urlCostMicros: config.X_URL_COST_MICROS!, mediaUploadCostMicros: config.X_MEDIA_UPLOAD_COST_MICROS!, mediaMetadataCostMicros: config.X_MEDIA_METADATA_COST_MICROS! },
+      vault, oauth2: xOAuth2, pricing: { textCostMicros: config.X_TEXT_COST_MICROS!, urlCostMicros: config.X_URL_COST_MICROS!, mediaUploadCostMicros: config.X_MEDIA_UPLOAD_COST_MICROS!, mediaMetadataCostMicros: config.X_MEDIA_METADATA_COST_MICROS! },
     });
     const budget = new BudgetGuard(storage.ledger, { monthlyLimitMicros: config.monthlyLimitMicros, mode });
     const feed = new FeedService({ reader, cache: storage.cache, snapshots: storage.snapshots, budget, cacheTtlSeconds: config.CACHE_TTL_SECONDS });
@@ -60,13 +61,14 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
       storageMode: config.STORAGE_MODE, redisUrl: config.REDIS_URL, worker: role === 'worker', refreshConfiguration: async () => { await refreshConfiguration(); },
       withMediaAssets: (ids, save) => media.withAssets(mode, ids, assets => save(assets.map(asset => asset.version))),
     });
-    const tester = new ManagedConnectionTester({ vault, readCostMicros: config.READ_CONNECTION_COST_MICROS, xCostMicros: config.X_CONNECTION_COST_MICROS });
+    const tester = new ManagedConnectionTester({ vault, oauth2: xOAuth2, readCostMicros: config.READ_CONNECTION_COST_MICROS, xCostMicros: config.X_CONNECTION_COST_MICROS });
     let closed = false;
     return {
       feed, publish, budget, media, scheduler: scheduling.service,
       keywords: storage.keywords, tasks: storage.tasks, mode, adminToken: config.ADMIN_TOKEN,
       auth: config.auth, authCache: storage.cache,
       credentials: { vault, budget, mode, tester },
+      xOAuth2,
       product: { bookmarks: storage.bookmarks, drafts: storage.drafts, preferences: storage.preferences, budget, feed, mode, defaultPreferences, withMediaAssets: withDraftMediaAssets },
       settings: {
         storageMode: config.STORAGE_MODE, cacheTtlSeconds: preferences.cacheTtlSeconds,
