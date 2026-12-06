@@ -1,0 +1,22 @@
+{
+  "name": "@x-pulse/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "development": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@x-pulse/core": "workspace:*",
+    "twitter-api-v2": "^1.31.0",
+    "zod": "^4.6.0"
+  }
+}

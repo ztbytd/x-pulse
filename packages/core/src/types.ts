@@ -1,0 +1,148 @@
+export type Mode = 'mock' | 'live';
+export type UsageKind = 'read' | 'write' | 'trends';
+export type UsageStatus = 'reserved' | 'charged' | 'released' | 'uncertain';
+
+export interface Post {
+  id: string;
+  text: string;
+  authorHandle: string;
+  authorName: string;
+  lang: string;
+  likes: number;
+  retweets: number;
+  replies: number;
+  views: number;
+  createdAt: string;
+  url: string;
+  mediaUrls: string[];
+  isReply: boolean;
+  isRetweet: boolean;
+  hotScore?: number;
+}
+
+export interface FeedQuery {
+  source: 'global' | 'keyword';
+  q?: string;
+  limit: 10 | 20;
+  lang?: string;
+  minLikes: number;
+  sortBy: 'score' | 'likes' | 'views' | 'retweets';
+  excludeReplies: boolean;
+  excludeRetweets: boolean;
+  windowHours: 24 | 168;
+  woeid: number;
+  forceRefresh: boolean;
+}
+
+export interface Snapshot { key: string; posts: Post[]; cachedAt: string }
+export interface FeedResult {
+  posts: Post[];
+  meta: { fromCache: boolean; stale: boolean; cachedAt: string; estimatedCostUsd: number; mode: Mode; reason?: string };
+}
+export interface Trend { name: string; query: string }
+export interface ReadAdapter {
+  mode: Mode;
+  maxReadCostMicros: number;
+  trendsCostMicros: number;
+  search(query: FeedQuery): Promise<{ posts: Post[]; costMicros: number }>;
+  trends(woeid: number): Promise<{ trends: Trend[]; costMicros: number }>;
+}
+export interface WriteAdapter {
+  mode: Mode;
+  textCostMicros: number;
+  urlCostMicros: number;
+  publish(content: string, replyToId?: string): Promise<{ id: string }>;
+}
+
+export interface UsageRecord {
+  id: string;
+  month: string;
+  kind: UsageKind;
+  provider: string;
+  operationKey: string;
+  reservedMicros: number;
+  costMicros: number;
+  status: UsageStatus;
+  itemsCount: number;
+  cacheHit: boolean;
+  createdAt: string;
+  httpStatus?: number;
+}
+export interface BudgetSummary {
+  month: string;
+  spentMicros: number;
+  reservedMicros: number;
+  readMicros: number;
+  writeMicros: number;
+  requests: number;
+  cacheHits: number;
+}
+export interface Reservation {
+  id: string;
+  month: string;
+  amountMicros: number;
+  limitMicros: number;
+  kind: UsageKind;
+  provider: string;
+  operationKey: string;
+  createdAt: string;
+}
+export interface LedgerStore {
+  reserve(input: Reservation): Promise<boolean>;
+  settle(id: string, input: { status: 'charged' | 'released' | 'uncertain'; costMicros: number; itemsCount: number; httpStatus?: number }): Promise<void>;
+  recordCacheHit(month: string, createdAt: string): Promise<void>;
+  summary(month: string): Promise<BudgetSummary>;
+  records(month: string): Promise<UsageRecord[]>;
+}
+export interface CacheStore {
+  get<T>(key: string): Promise<T | null>;
+  set<T>(key: string, value: T, ttlSeconds: number): Promise<void>;
+  withLock<T>(key: string, fn: () => Promise<T>): Promise<T>;
+}
+export interface SnapshotStore {
+  get(key: string): Promise<Snapshot | null>;
+  save(snapshot: Snapshot): Promise<void>;
+}
+
+export type PublishStatus = 'publishing' | 'published' | 'failed' | 'uncertain' | 'partial';
+export interface PublishInput {
+  content: string;
+  idempotencyKey: string;
+  allowUrl: boolean;
+  splitUrlToReply: boolean;
+}
+export interface PublishTask {
+  id: string;
+  mode: Mode;
+  idempotencyKey: string;
+  requestHash: string;
+  content: string;
+  replyContent: string | null;
+  status: PublishStatus;
+  publishedTweetId: string | null;
+  replyTweetId: string | null;
+  estimatedCostMicros: number;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface TaskStore {
+  getByKey(key: string): Promise<PublishTask | null>;
+  create(task: PublishTask): Promise<PublishTask>;
+  update(task: PublishTask): Promise<void>;
+  list(mode?: Mode): Promise<PublishTask[]>;
+}
+export interface WatchedKeyword {
+  id: string;
+  keyword: string;
+  minLikes: number;
+  lang: string;
+  cronIntervalMin: number;
+  isActive: boolean;
+  createdAt: string;
+}
+export interface KeywordStore {
+  list(): Promise<WatchedKeyword[]>;
+  create(input: Omit<WatchedKeyword, 'id' | 'createdAt'>): Promise<WatchedKeyword>;
+  delete(id: string): Promise<boolean>;
+}

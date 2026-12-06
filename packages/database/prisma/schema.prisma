@@ -1,0 +1,113 @@
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "esm"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UsageKind {
+  read
+  write
+  trends
+}
+
+enum UsageStatus {
+  reserved
+  charged
+  released
+  uncertain
+}
+
+enum PublishStatus {
+  publishing
+  published
+  failed
+  uncertain
+  partial
+}
+
+model WatchedKeyword {
+  id              String   @id @default(uuid()) @db.Uuid
+  keyword         String   @db.VarChar(500)
+  minLikes        Int      @default(100) @map("min_likes")
+  lang            String   @default("") @db.VarChar(20)
+  cronIntervalMin Int      @default(120) @map("cron_interval_min")
+  isActive        Boolean  @default(true) @map("is_active")
+  lastFetchedAt   DateTime? @map("last_fetched_at") @db.Timestamptz(3)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([keyword, lang])
+  @@map("watched_keywords")
+}
+
+model PostSnapshot {
+  id        String   @id @default(uuid()) @db.Uuid
+  sourceKey String   @unique @map("source_key")
+  posts     Json
+  fetchedAt DateTime @map("fetched_at") @db.Timestamptz(3)
+
+  @@index([fetchedAt(sort: Desc)])
+  @@map("post_snapshots")
+}
+
+model BookmarkedPost {
+  id           String   @id @default(uuid()) @db.Uuid
+  tweetId      String   @unique @map("tweet_id")
+  snapshotData Json     @map("snapshot_data")
+  note         String   @default("")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("bookmarked_posts")
+}
+
+model PublishTask {
+  id                  String        @id @db.Uuid
+  mode                String        @default("mock") @db.VarChar(4)
+  idempotencyKey      String        @unique @map("idempotency_key")
+  requestHash         String        @map("request_hash")
+  content             String
+  replyContent        String?       @map("reply_content")
+  mediaPaths          Json          @default("[]") @map("media_paths")
+  status              PublishStatus
+  scheduledAt         DateTime?     @map("scheduled_at") @db.Timestamptz(3)
+  publishedTweetId    String?       @map("published_tweet_id")
+  replyTweetId        String?       @map("reply_tweet_id")
+  estimatedCostMicros BigInt        @map("estimated_cost_micros")
+  errorMessage        String?       @map("error_message")
+  createdAt           DateTime      @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime      @map("updated_at") @db.Timestamptz(3)
+
+  @@index([status, scheduledAt])
+  @@map("publish_tasks")
+}
+
+model ApiUsageLog {
+  id             String      @id
+  month          String      @db.VarChar(64)
+  kind           UsageKind
+  provider       String
+  operationKey   String      @map("operation_key")
+  reservedMicros BigInt      @map("reserved_micros")
+  costMicros     BigInt      @default(0) @map("cost_micros")
+  status         UsageStatus
+  itemsCount     Int         @default(0) @map("items_count")
+  cacheHit       Boolean     @default(false) @map("cache_hit")
+  httpStatus     Int?        @map("http_status")
+  createdAt      DateTime    @map("created_at") @db.Timestamptz(3)
+
+  @@index([month, status])
+  @@index([createdAt(sort: Desc), provider])
+  @@map("api_usage_logs")
+}
+
+model SystemSetting {
+  key            String   @id
+  valueEncrypted String   @map("value_encrypted")
+  isSecret       Boolean  @default(false) @map("is_secret")
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("system_settings")
+}

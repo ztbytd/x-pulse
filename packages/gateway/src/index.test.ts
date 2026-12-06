@@ -1,0 +1,64 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { FeedQuery } from '@x-pulse/core';
+import { TwitterApiIoReader, XOfficialWriter } from './index.js';
+
+const query: FeedQuery = {
+  source: 'keyword', q: 'AI Agent', limit: 20, minLikes: 100, sortBy: 'score',
+  excludeReplies: true, excludeRetweets: true, windowHours: 24, woeid: 1, forceRefresh: false,
+};
+const fixture = {
+  id: '42', text: 'Synthetic fixture', author: { userName: 'fixture', name: 'Fixture' },
+  likeCount: 100, retweetCount: 5, replyCount: 2, viewCount: 500, createdAt: '2026-12-06T00:00:00Z', lang: 'en',
+};
+
+describe('TwitterAPI.io read adapter', () => {
+  it('builds a single budgeted Top search and maps the response', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tweets: [fixture] }));
+    const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher, now: () => new Date('2026-12-06T00:00:00Z') });
+    const result = await reader.search({ ...query, lang: 'en' });
+    const [url, init] = fetcher.mock.calls[0]!;
+    const parsed = new URL(String(url));
+    expect(parsed.origin).toBe('https://api.twitterapi.io');
+    expect(parsed.searchParams.get('queryType')).toBe('Top');
+    expect(parsed.searchParams.get('query')).toContain('(AI Agent)');
+    expect(parsed.searchParams.get('query')).toContain('-filter:replies');
+    expect(init?.redirect).toBe('error');
+    expect(result.posts[0]?.url).toBe('https://x.com/fixture/status/42');
+    expect(result.costMicros).toBe(3000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('accounts for empty successful pages and rejects unbounded payloads', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ tweets: [] })).mockResolvedValueOnce(Response.json({ tweets: Array.from({ length: 21 }, () => fixture) }));
+    const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+    expect((await reader.search(query)).costMicros).toBe(3000);
+    await expect(reader.search(query)).rejects.toMatchObject({ code: 'UPSTREAM_RESPONSE_INVALID' });
+  });
+  it('uses count=15 and the real nested trend response shape', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ trends: [{ trend: { name: '#AI', target: { query: '#AI' } } }] }));
+    const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+    expect((await reader.trends(23424856)).trends).toEqual([{ name: '#AI', query: '#AI' }]);
+    expect(new URL(String(fetcher.mock.calls[0]![0])).searchParams.get('count')).toBe('15');
+  });
+  it('does not follow redirects, retry paid calls, or expose upstream secrets', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('secret credential body'));
+    const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+    await expect(reader.search(query)).rejects.toMatchObject({ code: 'UPSTREAM_UNAVAILABLE' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('X official write adapter', () => {
+  const options = { appKey: 'key', appSecret: 'secret', accessToken: 'token', accessSecret: 'secret', textCostMicros: 15000, urlCostMicros: 200000 };
+  it('sends replies with the main post ID', async () => {
+    const client = { tweet: vi.fn().mockResolvedValue({ data: { id: '43' } }) };
+    const writer = new XOfficialWriter({ ...options, client });
+    expect(await writer.publish('https://example.com', '42')).toEqual({ id: '43' });
+    expect(client.tweet).toHaveBeenCalledWith({ text: 'https://example.com', reply: { in_reply_to_tweet_id: '42' } });
+  });
+  it('never automatically retries an uncertain publication', async () => {
+    const client = { tweet: vi.fn().mockRejectedValue(new Error('secret raw API response')) };
+    const writer = new XOfficialWriter({ ...options, client });
+    await expect(writer.publish('hello')).rejects.toMatchObject({ code: 'PUBLISH_OUTCOME_UNKNOWN' });
+    expect(client.tweet).toHaveBeenCalledTimes(1);
+  });
+});

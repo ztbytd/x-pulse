@@ -1,0 +1,27 @@
+{
+  "name": "x-pulse",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.25.0",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "pnpm --filter @x-pulse/api dev",
+    "start": "node apps/api/dist/server.js",
+    "build": "tsc -b",
+    "typecheck": "pnpm build && pnpm -r typecheck",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "smoke": "pnpm build && node scripts/smoke.mjs",
+    "db:generate": "pnpm --filter @x-pulse/database db:generate",
+    "db:migrate": "pnpm --filter @x-pulse/database db:migrate",
+    "infra:up": "docker compose up -d --wait",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.0.0",
+    "tsx": "^4.20.0"
+  }
+}
