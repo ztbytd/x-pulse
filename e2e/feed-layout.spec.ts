@@ -67,6 +67,8 @@ test('remembers the view choice and keeps thumbnails and actions inside a phone 
   const size = await first.locator('.post-media').boundingBox();
   expect(size!.width).toBeLessThanOrEqual(90);
   expect(size!.height).toBeLessThanOrEqual(90);
+  const trendSize = await page.locator('.trend-chips').boundingBox();
+  expect(trendSize!.height).toBeLessThan(50);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await expect(first.getByRole('button', { name: '收藏帖子', exact: true })).toBeVisible();
   await expect(first.getByRole('button', { name: '灵感创作', exact: true })).toBeVisible();

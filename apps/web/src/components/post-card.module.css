@@ -30,6 +30,8 @@
 :global(.posts-grid.list-view) .card :global(.post-metrics svg), :global(.posts-grid.list-view) .card :global(.post-action svg) { width: 13px; height: 13px; }
 
 @media (max-width: 620px) {
+  .trends :global(.trend-chips) { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; scrollbar-width: thin; padding-bottom: 3px; }
+  .trends :global(.trend-chip) { flex: none; }
   .list:global(.posts-grid.list-view) { padding: 0 12px 5px; }
   :global(.posts-grid.list-view) .hasMedia :global(.post-card-header), :global(.posts-grid.list-view) .withMedia { padding-right: 93px; }
   :global(.posts-grid.list-view) .media { width: 84px; }
