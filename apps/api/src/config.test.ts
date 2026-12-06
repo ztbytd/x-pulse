@@ -75,6 +75,19 @@ describe('environment configuration', () => {
     expect(config.auth.demoAvailable).toBe(false);
     expect(config.X_MEDIA_UPLOAD_COST_MICROS).toBe(0);
   });
+  it('allows explicit local live HTTP without relaxing configured login or remote HTTPS', () => {
+    const local = { MOCK_MODE: 'false', STORAGE_MODE: 'persistent', ADMIN_TOKEN: 'x'.repeat(32), ...configuredLogin,
+      READ_PAGE_COST_MICROS: '3000', TRENDS_REQUEST_COST_MICROS: '2250', X_TEXT_COST_MICROS: '15000', X_URL_COST_MICROS: '200000', X_MEDIA_UPLOAD_COST_MICROS: '0', X_MEDIA_METADATA_COST_MICROS: '5000',
+      LOCAL_LIVE_HTTP: 'true', COOKIE_SECURE: 'false', ALLOWED_WEB_ORIGINS: 'http://127.0.0.1:3000',
+      COOKIE_PATH: '/x-pulse', X_OAUTH2_REDIRECT_URI: 'http://127.0.0.1:3000/x-pulse/oauth/x/callback',
+    };
+    expect(loadConfig(local).auth).toMatchObject({ demoAvailable: false, secureCookies: false, username: 'owner', allowedOrigins: ['http://127.0.0.1:3000'] });
+    expect(() => loadConfig({ ...local, LOCAL_LIVE_HTTP: 'false' })).toThrow('COOKIE_SECURE');
+    expect(() => loadConfig({ ...local, HOST: '0.0.0.0' })).toThrow('LOCAL_LIVE_HTTP');
+    expect(() => loadConfig({ ...local, ALLOWED_WEB_ORIGINS: 'http://127.0.0.1:3000,http://example.com' })).toThrow('LOCAL_LIVE_HTTP');
+    expect(() => loadConfig({ ...local, ADMIN_PASSWORD_HASH: '' })).toThrow('ADMIN_PASSWORD_HASH');
+    expect(() => loadConfig({ ...local, SESSION_SECRET: '' })).toThrow('SESSION_SECRET');
+  });
   it('validates the master key without exposing its contents', () => {
     expect(loadConfig({ MASTER_KEY: 'ab'.repeat(32) }).MASTER_KEY).toBe('ab'.repeat(32));
     const invalid = 'not-a-valid-secret-key';

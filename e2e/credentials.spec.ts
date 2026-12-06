@@ -3,12 +3,14 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function login(page: Page) {
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await expect(page.getByRole('heading', { name: '热门榜单', exact: true })).toBeVisible();
 }
 
-test('saves a key through the encrypted settings form, masks it, checks Mock state, and explicitly clears it', async ({ page }) => {
+test('saves a key, shows a safe masked placeholder, prevents empty replacement, and explicitly clears it', async ({ page }) => {
   await login(page);
   await page.goto('/settings');
   const section = page.locator('section[aria-labelledby="credential-twitterapi_io-title"]');
@@ -31,6 +33,11 @@ test('saves a key through the encrypted settings form, masks it, checks Mock sta
   expect(savedBody.status.fields.apiKey).not.toHaveProperty('value');
   expect(savedBody.status.fields.apiKey).not.toHaveProperty('ciphertext');
   await expect(keyInput).toHaveValue('');
+  await expect(keyInput).toHaveAttribute('placeholder', '••••X9q2（已保存）');
+  await expect(section.getByRole('button', { name: '加密保存新凭据', exact: true })).toBeDisabled();
+  await keyInput.fill('••••X9q2');
+  await expect(section.getByRole('button', { name: '加密保存新凭据', exact: true })).toBeDisabled();
+  await keyInput.fill('');
   await expect(section.getByText('••••X9q2', { exact: true })).toBeVisible();
   await expect(section.getByRole('status').filter({ hasText: '新凭据已加密保存' })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))))).not.toContain(key);
@@ -40,16 +47,12 @@ test('saves a key through the encrypted settings form, masks it, checks Mock sta
   expect(await overview.text()).not.toContain(key);
   const status = (await overview.json()).providers.twitterapi_io;
   expect(status.fields.apiKey).toEqual({ configured: true, suffix: 'X9q2' });
-  const before = await (await page.request.get('/api/backend/v1/billing/summary')).json();
-  const checkResponse = page.waitForResponse(response => response.url().endsWith('/api/backend/v1/settings/test-connection') && response.request().method() === 'POST');
-  await section.getByRole('button', { name: '检查演示状态', exact: true }).click();
-  const checked = await checkResponse;
-  expect(checked.status()).toBe(200);
-  expect(await checked.json()).toMatchObject({ provider: 'twitterapi_io', mode: 'mock', connected: false, verified: false, estimatedCostUsd: 0 });
-  await expect(section.getByRole('status').filter({ hasText: '未向真实服务发起验证' })).toBeVisible();
-  const after = await (await page.request.get('/api/backend/v1/billing/summary')).json();
-  expect(after.spentMicros).toBe(before.spentMicros);
-  expect(after.requests).toBe(before.requests);
+  // The fixture uses an isolated Mock server. It must not claim a real connection.
+  await expect(section.getByRole('button', { name: '验证连接', exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(keyInput).toHaveValue('');
+  await expect(keyInput).toHaveAttribute('placeholder', '••••X9q2（已保存）');
+  await expect(section.getByRole('button', { name: '加密保存新凭据', exact: true })).toBeDisabled();
 
   await section.getByRole('button', { name: '清除并停用', exact: true }).click();
   // The first click opens confirmation and leaves the configured key active.
@@ -62,6 +65,7 @@ test('saves a key through the encrypted settings form, masks it, checks Mock sta
   expect((await cleared.json()).status).toMatchObject({ configured: false, source: 'disabled', fields: { apiKey: { configured: false, suffix: null } } });
   await expect(section.getByText('已停用', { exact: true })).toBeVisible();
   await expect(keyInput).toHaveValue('');
+  await expect(keyInput).toHaveAttribute('placeholder', '输入完整新密钥');
   await expect(section.getByText('••••X9q2', { exact: true })).toHaveCount(0);
   await page.reload();
   await expect(section.getByText('已停用', { exact: true })).toBeVisible();

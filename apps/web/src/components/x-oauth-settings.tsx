@@ -5,7 +5,6 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Copy, Info, Link as LinkIcon, Save, Trash2 } from 'lucide-react';
 import { api, errorMessage, post } from '../lib/api';
 import { appPath } from '../lib/paths';
-import type { Settings } from '../lib/types';
 import { ErrorNotice, Loading } from './ui';
 import styles from './settings.module.css';
 
@@ -29,7 +28,7 @@ const resultMessages: Record<string, Notice> = {
   failed: { error: true, message: 'X 授权未完成，请核对应用配置后重试。' },
 };
 
-export function XOAuthSettings({ mode }: { mode: Settings['mode'] }) {
+export function XOAuthSettings() {
   const client = useQueryClient();
   const status = useQuery({ queryKey: ['x-oauth'], queryFn: () => api<XOAuthStatus>('/settings/oauth/x') });
   const [clientId, setClientId] = useState('');
@@ -38,6 +37,7 @@ export function XOAuthSettings({ mode }: { mode: Settings['mode'] }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [websiteUrl, setWebsiteUrl] = useState('');
+  const complete = /^[^\s*•●]{8,512}$/.test(clientId) && /^[^\s*•●]{8,4096}$/.test(clientSecret);
 
   useEffect(() => {
     setWebsiteUrl(new URL(appPath('/'), window.location.origin).href);
@@ -55,7 +55,9 @@ export function XOAuthSettings({ mode }: { mode: Settings['mode'] }) {
     await client.invalidateQueries({ queryKey: ['settings'] });
   }
   async function save(event: FormEvent) {
-    event.preventDefault(); setPending('save'); setNotice(null);
+    event.preventDefault();
+    if (!complete) return;
+    setPending('save'); setNotice(null);
     try {
       const value = await api<XOAuthStatus>('/settings/oauth/x', { method: 'PUT', body: JSON.stringify({ clientId, clientSecret }) });
       setClientId(''); setClientSecret(''); await updated(value);
@@ -95,15 +97,16 @@ export function XOAuthSettings({ mode }: { mode: Settings['mode'] }) {
       <div className={styles.addressList}>{[{ label: 'Callback URI / redirect URL', value: callback }, { label: 'Website URL', value: websiteUrl }].map(item => <div className={styles.addressRow} key={item.label}><label className={styles.addressLabel} htmlFor={item.label.startsWith('Callback') ? 'x-oauth-callback' : 'x-oauth-website'}>{item.label}</label><div className={styles.addressControl}><input id={item.label.startsWith('Callback') ? 'x-oauth-callback' : 'x-oauth-website'} value={item.value} readOnly onClick={event => event.currentTarget.select()} placeholder="服务端尚未配置回调地址"/><button type="button" className="button button-secondary button-small" aria-label={item.label.startsWith('Callback') ? '复制回调地址' : '复制网站地址'} disabled={!item.value} onClick={() => void copy(item.value)}><Copy size={13}/>复制</button></div></div>)}</div>
       {!data.available && <div className={`notice notice-info ${styles.notice}`}><Info size={14}/><span>X 授权暂不可用，请在部署环境配置主密钥和 OAuth 2.0 回调地址。</span></div>}
       {data.reauthorizationRequired && <div className={`notice notice-error ${styles.notice}`}><Info size={14}/><span>X 授权已失效，请点击连接按钮重新授权。</span></div>}
-      <form onSubmit={save} className={styles.form}><fieldset disabled={!data.available || pending !== null} className={styles.fieldset}><legend className={styles.formLegend}>{data.clientConfigured ? '替换应用凭据（需要重新授权）' : '保存应用凭据'}</legend>
+      <form onSubmit={save} className={styles.form}><fieldset disabled={!data.available || pending !== null} className={styles.fieldset}><legend className={styles.formLegend}>应用凭据</legend>
         <div className={styles.fieldGrid}>
-        <label className="form-field"><span>Client ID</span><input type="password" aria-label="X OAuth 2.0 Client ID" value={clientId} onChange={event => setClientId(event.target.value)} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={512} required/></label>
-        <label className="form-field"><span>Client Secret</span><input type="password" aria-label="X OAuth 2.0 Client Secret" value={clientSecret} onChange={event => setClientSecret(event.target.value)} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={4096} required/></label>
+        <label className="form-field"><span>Client ID</span><input type="password" aria-label="X OAuth 2.0 Client ID" aria-describedby="x-oauth-credentials-hint" value={clientId} onChange={event => setClientId(event.target.value)} placeholder={data.clientConfigured ? '••••••••（已保存）' : '输入 Client ID'} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={512} required/></label>
+        <label className="form-field"><span>Client Secret</span><input type="password" aria-label="X OAuth 2.0 Client Secret" aria-describedby="x-oauth-credentials-hint" value={clientSecret} onChange={event => setClientSecret(event.target.value)} placeholder={data.clientConfigured ? '••••••••（已保存）' : '输入 Client Secret'} autoComplete="new-password" spellCheck={false} minLength={8} maxLength={4096} required/></label>
         </div>
-        <div className={styles.actions}><button className="button button-secondary" type="submit"><Save size={14}/>{pending === 'save' ? '正在保存…' : '加密保存应用凭据'}</button></div>
+        <div className={styles.actions}><button className="button button-secondary" type="submit" disabled={!complete}><Save size={14}/>{pending === 'save' ? '正在保存…' : '加密保存应用凭据'}</button></div>
       </fieldset></form>
+      <p className={styles.hint} id="x-oauth-credentials-hint">{data.clientConfigured ? '已保存内容以脱敏占位显示。留空保留原值，替换时需填写完整 Client ID 和 Client Secret，并重新授权。' : 'Client ID 和 Client Secret 加密保存后，连接 X 账号完成授权。'}</p>
       <div className={styles.actions}><button className="button button-primary" type="button" disabled={!data.available || !data.clientConfigured || pending !== null} onClick={() => void connect()}><LinkIcon size={14}/>{pending === 'connect' ? '正在跳转…' : data.authorized ? '重新连接 X 账号' : '连接 X 账号'}</button><button className="button button-secondary button-small" type="button" disabled={!data.clientConfigured || pending !== null} onClick={() => setConfirmClear(true)}><Trash2 size={14}/>清除应用与授权</button></div>
-      <p className={styles.hint}>{mode === 'mock' ? '当前为演示模式。可以完成真实账号授权，发布操作仍使用演示数据。' : '授权后使用该 X 账号发布。令牌过期时自动续期，授权失效后需要重新连接。'}</p>
+      <p className={styles.hint}>授权后使用该 X 账号发布。令牌过期时自动续期，授权失效后需要重新连接。</p>
       {confirmClear && <div className={`notice notice-info ${styles.notice} ${styles.confirmation}`}><p>确认清除本网站保存的应用凭据和账号授权？再次使用时需要重新保存并授权。</p><div className={styles.actions}><button className="button button-primary button-small" type="button" disabled={pending !== null} onClick={() => void clear()}>确认清除授权</button><button className="button button-secondary button-small" type="button" disabled={pending !== null} onClick={() => setConfirmClear(false)}>取消</button></div></div>}
     </>}
     {notice && <div className={`notice ${notice.error ? 'notice-error' : 'notice-info'} ${styles.notice}`} role="status"><Info size={14}/><span>{notice.message}</span></div>}

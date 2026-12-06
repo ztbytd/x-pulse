@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
-import { Flame, Radar, PenLine, Wallet, Settings, LogOut, Menu, X, Plus, RefreshCw, ChevronRight, ShieldCheck } from 'lucide-react';
+import { Flame, Radar, PenLine, Wallet, Settings, LogOut, Menu, X, Plus, RefreshCw, ChevronRight } from 'lucide-react';
 import { api, post, errorMessage } from '../lib/api';
 import type { Session, BillingSummary } from '../lib/types';
 import { usd } from '../lib/format';
@@ -43,10 +43,9 @@ export function WorkspaceShell({ children }: {
     <div className="progress-track" role="progressbar" aria-label="本月预算已用比例" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, billing.data?.usedPercent ?? 0)}><div className={`progress-fill ${billing.data?.watermark ?? ''}`} style={{ width: `${Math.min(100, billing.data?.usedPercent ?? 0)}%` }}/></div>
     <div className="budget-mini-footer"><span>剩余</span><strong>{billing.data ? usd(billing.data.remainingMicros / 1e6) : '正在读取'}</strong></div>
    </div>
-   <div className="environment-pill"><ShieldCheck size={15}/>{session.data.mode === 'mock' ? '演示模式 · 零上游费用' : '真实模式'}</div>
    <div className="user-block"><span className="user-avatar">{(session.data.user?.username ?? 'A')[0]?.toUpperCase()}</span><div><strong>{session.data.user?.username ?? '管理员'}</strong><span>管理员</span></div><button className="icon-button" aria-label="退出登录" title="退出登录" onClick={() => logout.mutate()} disabled={logout.isPending}><LogOut size={18}/></button></div>
   </div>
  </aside>
- <div className="workspace-main"><header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-menu" aria-label={open ? '关闭导航' : '打开导航'} onClick={() => setOpen(!open)}>{open ? <X size={20}/> : <Menu size={20}/>}</button><strong>{current?.name ?? '概览'}</strong></div><div className="topbar-actions"><span className="topbar-mode">{session.data.mode === 'mock' ? '演示模式' : '真实模式'}</span><button className="icon-button" aria-label="刷新页面数据" title="刷新当前数据" onClick={() => void client.invalidateQueries({ predicate: q => q.queryKey[0] !== 'session' })}><RefreshCw size={18}/></button><Link href="/compose" className="button button-primary button-small"><Plus size={16}/>新建发帖</Link></div></header><main className="page-content">{logout.error && <ErrorNotice message={errorMessage(logout.error)}/>} {children}</main></div>
+ <div className="workspace-main"><header className="topbar"><div className="breadcrumb"><button className="icon-button mobile-menu" aria-label={open ? '关闭导航' : '打开导航'} onClick={() => setOpen(!open)}>{open ? <X size={20}/> : <Menu size={20}/>}</button><strong>{current?.name ?? '概览'}</strong></div><div className="topbar-actions"><button className="icon-button" aria-label="刷新页面数据" title="刷新当前数据" onClick={() => void client.invalidateQueries({ predicate: q => q.queryKey[0] !== 'session' })}><RefreshCw size={18}/></button><Link href="/compose" className="button button-primary button-small"><Plus size={16}/>新建发帖</Link></div></header><main className="page-content">{logout.error && <ErrorNotice message={errorMessage(logout.error)}/>} {children}</main></div>
  </div>;
 }

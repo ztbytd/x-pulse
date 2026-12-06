@@ -5,7 +5,9 @@ const origin = 'http://127.0.0.1:3100';
 async function login(page: Page) {
   page.on('dialog', dialog => dialog.accept());
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await page.goto('/compose');
   await expect(page.getByRole('textbox', { name: '帖子正文' })).toBeVisible();
@@ -30,8 +32,8 @@ test('uploads four validated images, saves ALT and draft references, and publish
   await expect(page.locator('.media-attachment')).toHaveCount(4);
   await expect(page.getByLabel('图片1替代文本')).toHaveValue('测试图片的替代文本');
   await page.getByRole('textbox', { name: '帖子正文' }).fill('');
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   const tasks = (await (await page.request.get('/api/backend/v1/posts/tasks')).json()).tasks;
   expect(tasks.some((task: { content: string; mediaIds?: string[]; status: string }) => task.content === '' && task.mediaIds?.length === 4 && task.status === 'published')).toBe(true);
 });
@@ -43,7 +45,7 @@ test('rejects corrupted and over-limit image files before publication', async ({
   await expect(page.locator('.media-attachment')).toHaveCount(0);
   await page.getByLabel('选择帖子图片').setInputFiles({ name: 'too-large.png', mimeType: 'image/png', buffer: Buffer.alloc(5 * 1024 * 1024 + 1) });
   await expect(page.locator('.media-errors')).toContainText('5 MB');
-  await expect(page.getByRole('button', { name: '演示发布', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '立即发布', exact: true })).toBeDisabled();
 });
 
 test('creates and cancels a scheduled post, then executes a due post exactly once', async ({ page }) => {

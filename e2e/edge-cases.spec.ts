@@ -7,7 +7,9 @@ const origin = 'http://127.0.0.1:3100';
 
 async function login(page: Page) {
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台', exact: true }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await expect(page.getByRole('heading', { name: '热门榜单', exact: true })).toBeVisible();
 }
@@ -89,9 +91,9 @@ test('sends reordered image IDs in the same order shown by the editor and previe
   expect(previews).toEqual(reversed.map(id => `/api/backend/v1/media/${id}/content`));
 
   const request = page.waitForRequest(value => value.url().endsWith('/api/backend/v1/posts/publish') && value.method() === 'POST');
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
   expect((await request).postDataJSON().mediaIds).toEqual(reversed);
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   const tasks = (await (await page.request.get('/api/backend/v1/posts/tasks')).json()).tasks.filter((row: { content: string }) => row.content === content);
   expect(tasks).toHaveLength(1);
   expect(tasks[0]).toMatchObject({ status: 'published', mediaIds: reversed });
@@ -105,7 +107,7 @@ test('blocks publication while ALT saving fails and allows an explicit successfu
   await page.getByLabel('选择帖子图片').setInputFiles(await png('alt-retry-blue.png', { r: 40, g: 80, b: 210 }));
   await expect(page.locator('.media-attachment')).toHaveCount(1);
   const [id] = await attachmentIds(page);
-  const publish = page.getByRole('button', { name: '演示发布', exact: true });
+  const publish = page.getByRole('button', { name: '立即发布', exact: true });
   await expect(publish).toBeEnabled();
   let failed = false;
   let publishRequests = 0;
@@ -135,6 +137,6 @@ test('blocks publication while ALT saving fails and allows an explicit successfu
   const saved = (await (await page.request.get(`/api/backend/v1/media/${id}`)).json()).media;
   expect(saved.alt).toBe(alt); expect(saved.version).toBeGreaterThan(1);
   await publish.click();
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   expect(publishRequests).toBe(1);
 });

@@ -8,7 +8,9 @@ test('keeps navigation, release identity, media and signed sessions inside the C
   page.on('request', request => { const url = new URL(request.url()); if (url.host === '127.0.0.1:3111' && (url.pathname.startsWith('/_next/') || url.pathname.startsWith('/api/backend/'))) escapedAssets.push(url.pathname); });
   await page.goto('/x-pulse/');
   await expect(page).toHaveURL(/\/x-pulse\/login$/);
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/x-pulse\/hot$/);
   const sessionCookie = (await context.cookies()).find(cookie => cookie.name === 'xpulse_session');
   expect(sessionCookie).toMatchObject({ path: '/x-pulse', httpOnly: true });
@@ -26,8 +28,8 @@ test('keeps navigation, release identity, media and signed sessions inside the C
   await expect(page.locator('.media-attachment > img')).toHaveAttribute('src', /^\/x-pulse\/api\/backend\/v1\/media\//);
   await expect.poll(() => page.locator('.media-attachment > img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await page.getByRole('textbox', { name: '帖子正文' }).fill('子路径发布回归');
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   await page.getByRole('button', { name: '退出登录' }).click();
   await expect(page).toHaveURL(/\/x-pulse\/login$/);
   expect((await context.cookies()).find(cookie => cookie.name === 'xpulse_session')).toBeUndefined();

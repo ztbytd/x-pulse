@@ -25,7 +25,9 @@ test('configures OAuth2 without exposing credentials, confirms clearing, and val
   });
   await page.route('**/api/backend/v1/settings/oauth/x/start', route => route.fulfill({ json: { authorizationUrl } }));
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await page.goto('/settings');
   const section = page.locator('section[aria-labelledby="x-oauth-title"]');
@@ -42,6 +44,16 @@ test('configures OAuth2 without exposing credentials, confirms clearing, and val
   await expect(section.getByRole('status')).toContainText('应用凭据已加密保存');
   expect(saves).toBe(1);
   await expect(idInput).toHaveValue(''); await expect(secretInput).toHaveValue('');
+  await expect(idInput).toHaveAttribute('placeholder', '••••••••（已保存）');
+  await expect(secretInput).toHaveAttribute('placeholder', '••••••••（已保存）');
+  await expect(section.getByRole('button', { name: '加密保存应用凭据', exact: true })).toBeDisabled();
+  await idInput.fill('incomplete-new-client-id');
+  await expect(section.getByRole('button', { name: '加密保存应用凭据', exact: true })).toBeDisabled();
+  await secretInput.fill('••••••••');
+  await expect(section.getByRole('button', { name: '加密保存应用凭据', exact: true })).toBeDisabled();
+  await secretInput.fill('');
+  await idInput.fill('');
+  expect(saves).toBe(1);
   await expect(section.getByText('应用凭据已保存 · 等待账号授权', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => JSON.stringify(Object.fromEntries(Object.entries(localStorage))))).not.toContain(clientSecret);
   expect(await section.textContent()).not.toContain(clientSecret);
@@ -56,6 +68,8 @@ test('configures OAuth2 without exposing credentials, confirms clearing, and val
   await section.getByRole('button', { name: '确认清除授权', exact: true }).click();
   await expect(section.getByRole('status')).toContainText('已清除');
   expect(clears).toBe(1);
+  await expect(idInput).toHaveAttribute('placeholder', '输入 Client ID');
+  await expect(secretInput).toHaveAttribute('placeholder', '输入 Client Secret');
   await expect(section.getByRole('button', { name: '连接 X 账号', exact: true })).toBeDisabled();
   await idInput.fill(clientId); await secretInput.fill(clientSecret);
   await section.getByRole('button', { name: '加密保存应用凭据', exact: true }).click();
@@ -69,7 +83,9 @@ test('configures OAuth2 without exposing credentials, confirms clearing, and val
 
 test('OAuth callback removes authorization query values and shows a bounded failure message', async ({ page }) => {
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await page.goto('/oauth/x/callback?code=fake-private-authorization-code&error_description=private-text');
   const section = page.locator('section[aria-labelledby="x-oauth-title"]');

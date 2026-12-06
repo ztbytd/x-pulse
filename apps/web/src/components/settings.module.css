@@ -1,21 +1,3 @@
-.statusBar {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-height: 42px;
-  padding: 9px 12px;
-  margin-bottom: 10px;
-  border: 1px solid #e0e4f5;
-  border-radius: 7px;
-  background: #f2f4fd;
-  color: #6672a5;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.statusBar strong { font-size: 13px; font-weight: 600; color: #45558b; }
-.statusBar > :global(.subtle-badge) { margin-left: auto; }
-.statusCopy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; min-width: 0; }
 .securityNote { display: flex; align-items: center; gap: 7px; margin: 0 0 12px; color: #7c8598; font-size: 12px; line-height: 1.5; }
 .securityNote svg { color: #8b95ad; }
 
@@ -69,15 +51,6 @@
 .legacy[open] > summary { margin-bottom: 12px; }
 .preferences { display: grid; gap: 10px; }
 .preferences :global(.button) { justify-self: start; }
-.runtime { padding: 12px 14px; }
-.runtime .cardHeading { margin-bottom: 10px; font-size: 12px; color: #78849a; }
-.runtimeGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.runtimeItem { min-width: 0; padding: 0 14px; border-left: 1px solid #edf0f5; }
-.runtimeItem:first-child { padding-left: 0; border-left: 0; }
-.runtimeItem:last-child { padding-right: 0; }
-.runtimeLabel { display: flex; align-items: center; gap: 6px; color: #8b95a6; font-size: 12px; line-height: 1.5; }
-.runtimeItem strong { display: block; margin-top: 3px; color: #5c6b84; font-size: 13px; font-weight: 500; line-height: 1.6; overflow-wrap: anywhere; }
-.runtimeItem p { margin: 2px 0 0; color: #9aa3b2; font-size: 12px; line-height: 1.5; }
 
 @media (max-width: 1100px) {
   .layout { grid-template-columns: minmax(0, 1fr); }
@@ -89,17 +62,9 @@
 }
 
 @media (max-width: 620px) {
-  .statusBar { align-items: flex-start; }
-  .statusCopy { display: grid; gap: 2px; }
   .secondaryColumn { grid-template-columns: minmax(0, 1fr); }
   .card { padding: 12px; }
   .fieldGrid { grid-template-columns: minmax(0, 1fr); gap: 9px; }
   .addressControl { align-items: stretch; }
   .card :global(.form-field) input, .card :global(.form-field) select, .addressControl input { min-height: 36px; }
-  .runtime { padding: 12px; }
-  .runtimeGrid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .runtimeItem, .runtimeItem:first-child { display: grid; grid-template-columns: 105px minmax(0, 1fr); gap: 0 8px; border: 0; border-top: 1px solid #edf0f5; padding: 8px 0 0; align-items: baseline; }
-  .runtimeItem:first-child { border-top: 0; padding-top: 0; }
-  .runtimeItem strong { margin: 0; }
-  .runtimeItem p { grid-column: 2; }
 }

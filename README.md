@@ -2,7 +2,7 @@
 
 X 热门洞察与内容发布工作台。当前 MVP 已实现从热点发现、专题监控、收藏与草稿，到图文发布、定时排期、费用账本和凭据管理的完整流程。
 
-默认运行本地 Mock：帖子为合成样例，发布不会发送到 X，上游费用为零。真实适配器已实现，尚未使用真实凭据执行收费联调。
+支持真实内容读取、OAuth 2.0 授权和发布。自动化测试在隔离的 Mock 环境运行，避免向真实账号发帖。
 
 ## 功能
 
@@ -16,7 +16,7 @@ X 热门洞察与内容发布工作台。当前 MVP 已实现从热点发现、�
 
 管理员登录使用 bcrypt 密码哈希与 HttpOnly Cookie 会话。浏览器通过 Next.js 同源代理访问 API，服务密钥不会发送到浏览器。
 
-## 本地演示
+## 本地开发
 
 环境：Node.js 24 LTS（最低 22.13）、pnpm 11.25.0。
 
@@ -26,7 +26,7 @@ pnpm db:generate
 pnpm dev
 ```
 
-打开 [http://localhost:3000](http://localhost:3000)，使用演示账号 `admin`、密码 `xpulse-demo`，或点击“进入演示工作台”。启动器同时运行 Web 和 API；默认端口分别为 `3000`、`4000`。
+打开 [http://localhost:3000](http://localhost:3000)。未设置管理员配置的本机开发环境使用账号 `admin`、密码 `xpulse-demo`；页面不展示默认凭据。启动器同时运行 Web 和 API，默认端口分别为 `3000`、`4000`。
 
 默认 `STORAGE_MODE=memory`，API 进程内的调度器可以演示排期和专题巡检。收藏、草稿、账本、排期及保存的凭据在重启后清空。图片文件保存在 `UPLOAD_DIR`，默认是仓库下的 `uploads/`。
 
@@ -97,7 +97,11 @@ pnpm auth:hash
 1. `MOCK_MODE=false`、`STORAGE_MODE=persistent`。
 2. `ADMIN_TOKEN`、管理员登录配置、`COOKIE_SECURE=true`，以及明确的 HTTPS `ALLOWED_WEB_ORIGINS`。
 3. 读取与发布凭据，以及 `.env.example` 中的明确费率；图片上传和 ALT 可配置为供应商确认的零费率。
-4. 点击真实连接测试前，配置 `READ_CONNECTION_COST_MICROS` / `X_CONNECTION_COST_MICROS`。连接测试也经过预算预留；Mock 检查不会访问真实服务。
+4. 点击连接测试前，配置 `READ_CONNECTION_COST_MICROS` / `X_CONNECTION_COST_MICROS`。连接测试也经过预算预留，仅真实服务环境启用。
+
+仅在本机运行真实服务时，可显式设置 `LOCAL_LIVE_HTTP=true`、`COOKIE_SECURE=false`，保留已有 HTTP OAuth 回调。此配置要求 API 只监听 loopback，所有 `ALLOWED_WEB_ORIGINS` 均为明确的 loopback 来源；管理员密码、会话密钥、持久化账本及费率仍必须完整配置。公网部署继续使用 HTTPS 和 Secure Cookie。
+
+设置页对已保存凭据显示脱敏占位，空输入不覆盖原值。只有完整的新凭据才能提交替换。发帖工作台的记录预览读取已保存的发布任务；查看历史不会覆盖编辑器或重新发送，空编辑器默认预览最近已确认的真实帖子。
 
 ## 预算与数据范围
 

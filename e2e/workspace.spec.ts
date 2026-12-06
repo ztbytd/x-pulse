@@ -2,7 +2,9 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function login(page: Page) {
   await page.goto('/login');
-  await page.getByRole('button', { name: '进入演示工作台' }).click();
+  await page.getByRole('textbox', { name: '管理员账号', exact: true }).fill('admin');
+  await page.getByLabel('密码', { exact: true }).fill('xpulse-demo');
+  await page.getByRole('button', { name: '登录工作台', exact: true }).click();
   await expect(page).toHaveURL(/\/hot$/);
   await expect(page.getByRole('heading', { name: '热门榜单', exact: true })).toBeVisible();
 }
@@ -45,18 +47,65 @@ test('persists a draft, validates URL strategy, and publishes only once', async 
   await page.getByRole('link', { name: '发帖工作台', exact: true }).click();
   const content = `草稿回归测试 ${Date.now()} https://example.com`;
   await page.getByRole('textbox', { name: '帖子正文' }).fill(content);
-  await expect(page.getByRole('button', { name: '演示发布', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '立即发布', exact: true })).toBeDisabled();
   await page.getByRole('radio', { name: '链接放入首条回复' }).check();
   await page.getByRole('button', { name: '保存草稿', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '草稿已保存' })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('textbox', { name: '帖子正文' })).toHaveValue(content);
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   await page.getByRole('button', { name: '发布记录', exact: true }).click();
-  await expect(page.locator('.queue-item').filter({ hasText: '草稿回归测试' })).toContainText('已发布');
+  const record = page.locator('.queue-item').filter({ hasText: content.replace(' https://example.com', '') });
+  await expect(record).toContainText('未发送到 X');
+  const preview = page.getByTestId('post-preview');
+  await expect(preview.getByRole('heading', { name: '记录预览', exact: true })).toBeVisible();
+  await expect(preview).toContainText('草稿回归测试');
+  await record.getByRole('button', { name: '查看预览', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: '帖子正文' })).toHaveValue(content);
+  await preview.getByRole('button', { name: '返回实时预览', exact: true }).click();
+  await expect(preview.getByRole('heading', { name: '实时预览', exact: true })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: '帖子正文' })).toHaveValue(content);
   await page.reload();
   await expect(page.getByRole('button', { name: '已提交 · 查看记录', exact: true })).toBeDisabled();
+});
+
+test('previews the latest published record without overwriting or resending the editor content', async ({ page }) => {
+  const historicalContent = '已发布内容的预览回归';
+  const editorContent = '正在编辑的新帖子，不应被发布记录替换';
+  const task = {
+    id: 'fixture-live-preview-task', mode: 'live', content: historicalContent, replyContent: '已发布帖子的首条回复',
+    mediaIds: [], status: 'published', publishedTweetId: '1234567890123456789', replyTweetId: null,
+    estimatedCostMicros: 15000, errorMessage: null,
+    createdAt: '2026-12-07T01:00:00.000Z', updatedAt: '2026-12-07T01:00:00.000Z',
+  };
+  let publishRequests = 0;
+  page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith('/api/backend/v1/posts/publish')) publishRequests++; });
+  await page.route('**/api/backend/v1/posts/tasks', route => route.fulfill({ json: { mode: 'live', tasks: [task] } }));
+  await login(page);
+  await page.goto('/compose');
+  const editor = page.getByRole('textbox', { name: '帖子正文', exact: true });
+  const preview = page.getByTestId('post-preview');
+  await expect(editor).toHaveValue('');
+  await expect(preview.getByRole('heading', { name: '记录预览', exact: true })).toBeVisible();
+  await expect(preview).toContainText(historicalContent);
+  await expect(preview).toContainText(task.replyContent);
+  await expect(preview.getByRole('link', { name: '查看原帖', exact: true })).toHaveAttribute('href', `https://x.com/i/status/${task.publishedTweetId}`);
+
+  await editor.fill(editorContent);
+  await expect(preview.getByRole('heading', { name: '实时预览', exact: true })).toBeVisible();
+  await expect(preview).toContainText(editorContent);
+  await expect(preview).not.toContainText(historicalContent);
+  const record = page.locator('.queue-item').filter({ hasText: historicalContent });
+  await record.getByRole('button', { name: '查看预览', exact: true }).click();
+  await expect(preview.getByRole('heading', { name: '记录预览', exact: true })).toBeVisible();
+  await expect(preview).toContainText(historicalContent);
+  await expect(editor).toHaveValue(editorContent);
+  await preview.getByRole('button', { name: '返回实时预览', exact: true }).click();
+  await expect(preview.getByRole('heading', { name: '实时预览', exact: true })).toBeVisible();
+  await expect(preview).toContainText(editorContent);
+  await expect(editor).toHaveValue(editorContent);
+  expect(publishRequests).toBe(0);
 });
 
 test('reuses a durable idempotency key after the successful response is lost', async ({ page }) => {
@@ -69,13 +118,13 @@ test('reuses a durable idempotency key after the successful response is lost', a
     await route.fetch();
     await route.abort('failed');
   }, { times: 1 });
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: '保留了本次请求标识' })).toBeVisible();
   expect((await (await page.request.get('/api/backend/v1/posts/tasks')).json()).tasks.length).toBe(before + 1);
   await page.reload();
   await expect(page.getByRole('textbox', { name: '帖子正文' })).toHaveValue(text);
-  await page.getByRole('button', { name: '演示发布', exact: true }).click();
-  await expect(page.getByRole('status').filter({ hasText: '演示发布完成' })).toBeVisible();
+  await page.getByRole('button', { name: '立即发布', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: '请求已完成（未发送到 X）' })).toBeVisible();
   expect((await (await page.request.get('/api/backend/v1/posts/tasks')).json()).tasks.length).toBe(before + 1);
 });
 

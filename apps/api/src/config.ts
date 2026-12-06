@@ -16,6 +16,7 @@ const envSchema = z.object({
   ADMIN_PASSWORD_HASH: z.string().regex(/^\$2[aby]\$(?:1[0-6])\$[./A-Za-z0-9]{53}$/).optional(),
   SESSION_SECRET: z.string().min(32).optional(),
   COOKIE_SECURE: flag.optional(),
+  LOCAL_LIVE_HTTP: flag.default(false),
   COOKIE_PATH: z.string().max(1024).refine(value => value === '/' || /^\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(value)).default('/'),
   ALLOWED_WEB_ORIGINS: z.string().optional(),
   CACHE_TTL_SECONDS: z.coerce.number().int().min(30).max(86400).default(900),
@@ -80,9 +81,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error('真实模式或非本地监听需要配置 ADMIN_USERNAME、ADMIN_PASSWORD_HASH、SESSION_SECRET 和 ALLOWED_WEB_ORIGINS。');
   }
   if (hasConfiguredLogin && (!config.ADMIN_PASSWORD_HASH || !config.SESSION_SECRET)) throw new Error('ADMIN_PASSWORD_HASH 和 SESSION_SECRET 需要同时配置。');
-  const secureCookies = config.COOKIE_SECURE ?? requiresConfiguredLogin;
-  if (requiresConfiguredLogin && !secureCookies) throw new Error('真实模式或非本地监听需要 COOKIE_SECURE=true。');
   const allowedOrigins = parseOrigins(config.ALLOWED_WEB_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000');
+  const onlyLoopbackOrigins = allowedOrigins.every(value => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(value).hostname));
+  // Local OAuth callbacks may use HTTP, while remotely reachable workspaces
+  // continue to require HTTPS. This opt-in never relaxes login or origin checks.
+  if (config.LOCAL_LIVE_HTTP && (!loopback || !onlyLoopbackOrigins)) throw new Error('LOCAL_LIVE_HTTP 仅允许本机监听和明确的本机来源。');
+  const localHttp = config.LOCAL_LIVE_HTTP && loopback && onlyLoopbackOrigins;
+  const secureCookies = config.COOKIE_SECURE ?? (requiresConfiguredLogin && !localHttp);
+  if (requiresConfiguredLogin && !localHttp && !secureCookies) throw new Error('真实模式或非本地监听需要 COOKIE_SECURE=true。');
   if (config.X_OAUTH2_REDIRECT_URI) {
     const redirect = new URL(config.X_OAUTH2_REDIRECT_URI);
     const expectedPath = `${config.COOKIE_PATH === '/' ? '' : config.COOKIE_PATH}/oauth/x/callback`;
@@ -90,7 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       throw new Error('X_OAUTH2_REDIRECT_URI 必须使用允许的工作台来源及 COOKIE_PATH 下的 /oauth/x/callback。');
     }
   }
-  if (requiresConfiguredLogin && allowedOrigins.some(value => new URL(value).protocol !== 'https:')) throw new Error('真实模式或非本地监听的 ALLOWED_WEB_ORIGINS 必须使用 HTTPS。');
+  if (requiresConfiguredLogin && !localHttp && allowedOrigins.some(value => new URL(value).protocol !== 'https:')) throw new Error('真实模式或非本地监听的 ALLOWED_WEB_ORIGINS 必须使用 HTTPS。');
   const auth: AuthConfig = {
     username: config.ADMIN_USERNAME ?? 'admin',
     passwordHash: config.ADMIN_PASSWORD_HASH ?? (demoPasswordHash ??= hashSync('xpulse-demo', 10)),
