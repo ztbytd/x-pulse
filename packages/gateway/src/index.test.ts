@@ -48,6 +48,59 @@ describe('TwitterAPI.io read adapter', () => {
         expect(result.costMicros).toBe(3000);
         expect(fetcher).toHaveBeenCalledTimes(1);
     });
+    it('preserves original photos, ALT, and the highest bitrate HTTPS MP4 without turning video posters into photos', async () => {
+        const photo = 'https://pbs.twimg.com/media/photo.jpg';
+        const poster = 'https://pbs.twimg.com/ext_tw_video_thumb/42/poster.jpg';
+        const video = 'https://video.twimg.com/ext_tw_video/42/pu/vid/720.mp4?tag=12';
+        const gif = 'https://video.twimg.com/tweet_video/42.mp4';
+        const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tweets: [{ ...fixture, extendedEntities: { media: [
+            { type: 'photo', media_url_https: photo, ext_alt_text: '作者的图片说明' },
+            { type: 'video', media_url_https: poster, alt_text: '作者的视频说明', video_info: { variants: [
+                { content_type: 'application/x-mpegURL', url: 'https://video.twimg.com/42.m3u8' },
+                { content_type: 'video/mp4', bitrate: 256000, url: 'https://video.twimg.com/ext_tw_video/42/low.mp4' },
+                { content_type: 'video/mp4', bitrate: 2176000, url: video },
+                { content_type: 'video/mp4', bitrate: 9000000, url: 'https://attacker.example/movie.mp4' },
+            ] } },
+            { type: 'animated_gif', media_url_https: poster, video_info: { variants: [{ content_type: 'video/mp4', url: gif }] } },
+            { type: 'photo', media_url_https: photo },
+        ] } }] }));
+        const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+        const result = await reader.search(query);
+        expect(result.posts[0]?.media).toEqual([
+            { type: 'photo', url: photo, altText: '作者的图片说明' },
+            { type: 'video', url: video, previewUrl: poster, altText: '作者的视频说明' },
+            { type: 'animated_gif', url: gif, previewUrl: poster },
+        ]);
+        expect(result.posts[0]?.mediaUrls).toEqual([photo]);
+        expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+    it('discards malformed optional media and unsafe URLs while retaining the post text', async () => {
+        const media = [
+            null, { media_url_https: 'javascript:alert(1)' }, { type: 'photo', media_url_https: 'http://pbs.twimg.com/a.jpg' },
+            { type: 'photo', media_url_https: 'https://pbs.twimg.com.attacker.example/a.jpg' },
+            { type: 'photo', media_url_https: 'https://user:password@pbs.twimg.com/a.jpg' },
+            { type: 'video', media_url_https: 'https://pbs.twimg.com/poster.jpg', video_info: { variants: [{ content_type: 'video/mp4', url: 'https://video.twimg.com:444/a.mp4' }] } },
+            { type: 'video', video_info: { variants: 'not an array' } },
+        ];
+        const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ tweets: [
+            { ...fixture, extendedEntities: { media } }, { ...fixture, id: '43', extendedEntities: { media: 'invalid' } },
+            { ...fixture, id: '44', extendedEntities: null },
+        ] }));
+        const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });
+        const result = await reader.search(query);
+        expect(result.posts).toHaveLength(3);
+        expect(result.posts.every(post => post.text === fixture.text && !post.media?.length && post.mediaUrls.length === 0)).toBe(true);
+    });
+    it('allows 20 seconds for a real read and supports an explicit transport timeout', async () => {
+        const timeout = vi.spyOn(AbortSignal, 'timeout');
+        try {
+            const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ tweets: [] }));
+            await new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher }).search(query);
+            expect(timeout).toHaveBeenLastCalledWith(20000);
+            await new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher, timeoutMs: 45000 }).search(query);
+            expect(timeout).toHaveBeenLastCalledWith(45000);
+        } finally { timeout.mockRestore(); }
+    });
     it('uses count=15 and the real nested trend response shape', async () => {
         const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ trends: [{ trend: { name: '#AI', target: { query: '#AI' } } }] }));
         const reader = new TwitterApiIoReader({ apiKey: 'secret', readPageCostMicros: 3000, trendsRequestCostMicros: 1500, fetcher });

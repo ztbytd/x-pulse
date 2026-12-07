@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { hashSync } from 'bcryptjs';
 import {
   BudgetGuard, FeedService, PublishService, MockReadAdapter, MockWriteAdapter,
-  MemoryAutomationStore, MemoryCache, MemoryLedger, MemoryTasks, MemorySnapshots, MemoryKeywords, MemorySecrets,
+  MemoryAutomationStore, MemoryCache, MemoryLedger, MemoryTasks, MemorySnapshots, MemoryKeywords, MemorySecrets, MemoryScheduledPosts,
   type AutoPlanInput, type AutomationContentEngine,
 } from '@x-pulse/core';
-import { AutomationService } from '@x-pulse/scheduler';
+import { AutomationService, SchedulerService } from '@x-pulse/scheduler';
 import { ContentSettingsService } from '@x-pulse/gateway';
 import { buildApp } from './app.js';
 
@@ -30,17 +30,51 @@ function setup() {
     generate: vi.fn(async () => ({ text: '看了这次工具更新，最有用的还是构建缓存。跑一遍自己的项目，再对比相同环境里的耗时，结果会更有说服力。', topic: '构建缓存更新', sourceIds: [source.id], skipReason: null })),
     review: vi.fn(async () => ({ approved: true, reasons: [] })),
   };
-  const service = new AutomationService({ store: new MemoryAutomationStore(), engine, publish, tasks, cache, mode: 'mock', now: () => new Date('2026-12-07T00:00:00.000Z') });
+  const now = () => new Date('2026-12-07T00:00:00.000Z');
+  const scheduler = new SchedulerService({ store: new MemoryScheduledPosts(), publish, feed, keywords: new MemoryKeywords(), budget, cache, mode: 'mock', now });
+  const service = new AutomationService({ store: new MemoryAutomationStore(), engine, publish, tasks, cache, mode: 'mock', now, scheduler });
   const settings = new ContentSettingsService({ store: new MemorySecrets(), masterKey: '11'.repeat(32) });
   const gateway = { models: vi.fn(async () => ['test-model']), testAi: vi.fn(async () => ({ text: '连接正常' })), testSearch: vi.fn(async () => ({ sources: [source] })) };
   const app = buildApp({ feed, publish, tasks, budget, keywords: new MemoryKeywords(), mode: 'mock', adminToken: token, authCache: cache,
     auth: { username: 'owner', passwordHash: hashSync('test-password', 4), sessionSecret: 'automation-api-session-secret-'.repeat(2), secureCookies: false, allowedOrigins: [origin], demoAvailable: false },
     automation: { service, settings, gateway },
   });
-  return { app, engine, publishSpy, gateway };
+  return { app, engine, publishSpy, gateway, scheduler };
 }
 
 describe('automation workspace routes', () => {
+  it('generates paused review candidates without scheduling, then confirms exactly one durable schedule', async () => {
+    const { app, scheduler, publishSpy, engine } = setup();
+    try {
+      const created = await app.inject({ method: 'POST', url: '/api/v1/automation/plans', headers, payload: { ...planInput, dailyCount: 1, fixedTimes: ['09:00'], runMode: 'review' } });
+      expect(created.statusCode).toBe(201);
+      const planId = created.json().plan.id;
+      expect((await app.inject({ method: 'POST', url: `/api/v1/automation/plans/${planId}/generate-day`, payload: {} })).statusCode).toBe(401);
+      const generated = await app.inject({ method: 'POST', url: `/api/v1/automation/plans/${planId}/generate-day`, headers, payload: { day: '2026-12-07' } });
+      expect(generated.statusCode).toBe(200);
+      const run = generated.json().runs[0];
+      expect(run.status).toBe('draft');
+      expect(await scheduler.list()).toEqual([]);
+      expect(publishSpy).not.toHaveBeenCalled();
+      const path = `/api/v1/automation/runs/${run.id}/approve`;
+      const invalid = await app.inject({ method: 'POST', url: path, headers, payload: { scheduledAt: '2026-12-08T02:00:00Z' } });
+      expect(invalid.statusCode).toBe(422);
+      expect((await app.inject({ method: 'POST', url: path, headers, payload: { content: '保证收益' } })).statusCode).toBe(422);
+      expect(await scheduler.list()).toEqual([]);
+      const edited = { content: '构建缓存有没有用，拿自己的项目跑一遍就知道。记下同一台机器上的冷启动和第二次编译耗时，比看介绍直观得多。', scheduledAt: '2026-12-07T02:00:00Z' };
+      const responses = await Promise.all(Array.from({ length: 3 }, () => app.inject({ method: 'POST', url: path, headers, payload: edited })));
+      expect(responses.map(response => response.statusCode)).toEqual([200, 200, 200]);
+      expect(new Set(responses.map(response => response.json().scheduled.id)).size).toBe(1);
+      expect(responses[0]!.json().run).toMatchObject({ status: 'queued', content: edited.content, queuedScheduleId: responses[0]!.json().scheduled.id });
+      expect(responses[0]!.json().run.checks).toContain('人工编辑并确认');
+      expect(await scheduler.list()).toHaveLength(1);
+      expect(engine.review).toHaveBeenCalledTimes(1);
+      expect(publishSpy).not.toHaveBeenCalled();
+      expect((await app.inject({ method: 'POST', url: path, headers, payload: { content: '另一份正文' } })).statusCode).toBe(409);
+      await app.inject({ method: 'DELETE', url: `/api/v1/automation/plans/${planId}`, headers });
+      expect((await scheduler.list())[0]?.status).toBe('scheduled');
+    } finally { await app.close(); }
+  });
   it('protects plans and paid trial endpoints with authentication and same-origin checks', async () => {
     const { app, engine } = setup();
     try {
@@ -50,6 +84,8 @@ describe('automation workspace routes', () => {
       const login = await app.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { origin }, payload: { username: 'owner', password: 'test-password' } });
       const cookie = login.headers['set-cookie']!.toString().split(';')[0]!;
       expect((await app.inject({ method: 'POST', url: `/api/v1/automation/plans/${id}/trial`, headers: { cookie, origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' }, payload: {} })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: `/api/v1/automation/plans/${id}/generate-day`, headers: { cookie, origin: 'https://evil.example' }, payload: {} })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'POST', url: '/api/v1/automation/runs/12345678-1234-4234-8234-123456789abc/approve', headers: { cookie, origin: 'https://evil.example' }, payload: {} })).statusCode).toBe(403);
       expect(engine.search).not.toHaveBeenCalled();
       expect((await app.inject({ method: 'POST', url: '/api/v1/settings/search/test', headers: { cookie, origin: 'https://evil.example' }, payload: { query: '开发' } })).statusCode).toBe(403);
     } finally { await app.close(); }

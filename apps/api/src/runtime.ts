@@ -7,9 +7,10 @@ import {
   MemorySecrets, CredentialVault, FilesystemMediaStore, type UserPreferences,
   MemoryAutomationStore,
 } from '@x-pulse/core';
-import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester, XOAuth2Service, ContentSettingsService, AutomationGateway } from '@x-pulse/gateway';
+import { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester, XOAuth2Service, ContentSettingsService, AutomationGateway, XHotResearch } from '@x-pulse/gateway';
 import { createScheduling, AutomationService, AutoRunner } from '@x-pulse/scheduler';
 import type { Config } from './config.js';
+import { createPacedXReadFetch } from './x-read-fetch.js';
 
 export async function createRuntime(config: Config, options: { role?: 'api' | 'worker' } = {}) {
   const role = options.role ?? 'api';
@@ -36,6 +37,7 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
     const xOAuth2 = new XOAuth2Service({ store: storage.secrets, cache: storage.cache, masterKey: config.MASTER_KEY, redirectUri: config.X_OAUTH2_REDIRECT_URI });
     const reader = config.MOCK_MODE ? new MockReadAdapter() : new ManagedReadAdapter({
       vault, readPageCostMicros: config.READ_PAGE_COST_MICROS!, trendsRequestCostMicros: config.TRENDS_REQUEST_COST_MICROS!,
+      fetcher: createPacedXReadFetch({ cache: storage.cache, mode }),
     });
     const writer = config.MOCK_MODE ? new MockWriteAdapter() : new ManagedWriteAdapter({
       vault, oauth2: xOAuth2, pricing: { textCostMicros: config.X_TEXT_COST_MICROS!, urlCostMicros: config.X_URL_COST_MICROS!, mediaUploadCostMicros: config.X_MEDIA_UPLOAD_COST_MICROS!, mediaMetadataCostMicros: config.X_MEDIA_METADATA_COST_MICROS! },
@@ -66,19 +68,21 @@ export async function createRuntime(config: Config, options: { role?: 'api' | 'w
         allowProxyFakeIp = ['http:', 'https:'].includes(proxy.protocol) && ['127.0.0.1', 'localhost', '[::1]'].includes(proxy.hostname);
       } catch { /* Keep normal public-DNS validation when no local proxy is configured. */ }
     }
-    const contentGateway = new AutomationGateway({ settings: contentSettings, budget, mode, allowProxyFakeIp });
-    const automation = new AutomationService({
-      store: storage.automation, engine: contentGateway, publish, tasks: storage.tasks, cache: storage.cache, mode,
-      refreshConfiguration: async () => { await refreshConfiguration(); },
-      ensurePublisherReady: async () => { if ('ensureReady' in writer) await writer.ensureReady(); },
-    });
-    if (config.STORAGE_MODE === 'memory' || role === 'worker') autoRunner = new AutoRunner(automation, { intervalMs: 15000 });
+    const hotResearch = new XHotResearch({ feed, ensureReady: async () => { if ('ensureReady' in reader) await reader.ensureReady(); } });
+    const contentGateway = new AutomationGateway({ settings: contentSettings, budget, mode, allowProxyFakeIp, hotResearch });
     async function withDraftMediaAssets<T>(ids: string[], save: () => Promise<T>): Promise<T> { return media.withAssets(mode, ids, () => save()); }
     scheduling = createScheduling({
       store: storage.scheduled, publish, feed, keywords: storage.keywords, budget, cache: storage.cache, mode,
       storageMode: config.STORAGE_MODE, redisUrl: config.REDIS_URL, worker: role === 'worker', refreshConfiguration: async () => { await refreshConfiguration(); },
       withMediaAssets: (ids, save) => media.withAssets(mode, ids, assets => save(assets.map(asset => asset.version))),
     });
+    const automation = new AutomationService({
+      store: storage.automation, engine: contentGateway, publish, tasks: storage.tasks, cache: storage.cache, mode,
+      scheduler: scheduling.service,
+      refreshConfiguration: async () => { await refreshConfiguration(); },
+      ensurePublisherReady: async () => { if ('ensureReady' in writer) await writer.ensureReady(); },
+    });
+    if (config.STORAGE_MODE === 'memory' || role === 'worker') autoRunner = new AutoRunner(automation, { intervalMs: 15000 });
     const tester = new ManagedConnectionTester({ vault, oauth2: xOAuth2, readCostMicros: config.READ_CONNECTION_COST_MICROS, xCostMicros: config.X_CONNECTION_COST_MICROS });
     let closed = false;
     return {

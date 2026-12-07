@@ -3,9 +3,9 @@ import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Redis } from 'ioredis';
-import { BudgetGuard, FeedService, MockReadAdapter, MockWriteAdapter, PublishService, type Mode, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
-import { createDatabaseClient, createPersistence, PrismaKeywords, PrismaLedger, PrismaPreferences, PrismaScheduledPosts, PrismaSnapshots, PrismaTasks, RedisCache } from '@x-pulse/database';
-import { BullScheduler, SchedulerService } from './index.js';
+import { BudgetGuard, FeedService, MockReadAdapter, MockWriteAdapter, PublishService, type AutomationContentEngine, type Mode, type Post, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
+import { createDatabaseClient, createPersistence, PrismaAutomationStore, PrismaKeywords, PrismaLedger, PrismaPreferences, PrismaScheduledPosts, PrismaSnapshots, PrismaTasks, RedisCache } from '@x-pulse/database';
+import { AutomationService, BullScheduler, SchedulerService } from './index.js';
 
 const databaseUrl = process.env.DATABASE_URL ?? 'postgresql://xpulse:xpulse_dev@127.0.0.1:15432/xpulse?schema=public';
 const redisUrl = process.env.REDIS_URL ?? 'redis://127.0.0.1:16379';
@@ -66,6 +66,36 @@ async function until<T>(read: () => Promise<T>, predicate: (value: T) => boolean
 }
 
 describe('BullMQ durable scheduling', () => {
+  it('restores confirmed candidates and source photo/video previews after a separate database client starts', async () => {
+    const env = setup({ worker: false });
+    const send = vi.spyOn(env.writer, 'publish');
+    const now = new Date();
+    const day = new Date(now.getTime() + 86_400_000).toISOString().slice(0, 10);
+    const sourcePost: Post = { id: 'durable-source', authorName: '开发者', authorHandle: 'developer', text: '更新了增量编译缓存，并给出了相同项目的对比结果。', createdAt: now.toISOString(), lang: 'zh', likes: 300, retweets: 10, replies: 4, views: 6000, url: 'https://x.com/developer/status/1234567890', mediaUrls: ['https://pbs.twimg.com/media/fixture.jpg'], media: [ { type: 'photo', url: 'https://pbs.twimg.com/media/fixture.jpg', altText: '编译耗时对比' }, { type: 'video', url: 'https://video.twimg.com/ext_tw_video/fixture.mp4', previewUrl: 'https://pbs.twimg.com/ext_tw_video_thumb/fixture.jpg' } ], isReply: false, isRetweet: false };
+    const source = { id: 'hot-post', title: '开发工具更新', url: sourcePost.url, content: sourcePost.text, publishedAt: sourcePost.createdAt, xPost: sourcePost };
+    const engine: AutomationContentEngine = { ensureReady: async () => {}, search: async () => [], hotPosts: async () => [source], generate: async () => ({ text: '开发工具的更新介绍再漂亮，还是得跑自己的项目。把冷启动、第二次编译的耗时一起记下来，缓存省了多少时间一眼就能看出来。', topic: '构建缓存', sourceIds: ['source-1'], skipReason: null }), review: async () => ({ approved: true, reasons: [] }) };
+    const store = new PrismaAutomationStore(prisma);
+    const automation = new AutomationService({ store, engine, publish: { publish: async () => { throw new Error('Review candidates must not publish directly'); } }, tasks: new PrismaTasks(prisma), cache, mode: 'mock', scheduler: env.service });
+    const plan = await automation.savePlan({ name: 'Durable approval', keywords: ['开发'], prompt: '写一个具体观察', enabled: false, dailyCount: 1, timezone: 'UTC', startDate: day, endDate: day, scheduleMode: 'fixed', fixedTimes: ['12:00'], windowStart: '09:00', windowEnd: '22:00', intervalMinutes: 180, minIntervalMinutes: 60, language: 'zh-CN', maxWeightedLength: 280, allowLinks: false, hashtags: [], forbiddenWords: [], excludedKeywords: [], forbiddenTopics: [], runMode: 'review', recency: 'day', useXHotPosts: true, hotPostWindowHours: 24, hotPostMinLikes: 100, hotPostMinViews: 1000 });
+    const [draft] = await automation.generateDay(plan.id, day);
+    expect(draft?.status).toBe('draft');
+    expect((await env.service.list()).some(row => row.idempotencyKey === `auto-approved-${draft!.id}`)).toBe(false);
+    const approved = await automation.approveRun(draft!.id);
+    expect(approved.run.status).toBe('queued');
+    const otherClient = createDatabaseClient(isolatedUrl.toString(), { maxConnections: 1 });
+    try {
+      const restoredRun = await new PrismaAutomationStore(otherClient).getRun(draft!.id, 'mock');
+      const restoredSchedule = await new PrismaScheduledPosts(otherClient).get(approved.scheduled.id, 'mock');
+      expect(restoredRun).toMatchObject({ status: 'queued', queuedScheduleId: approved.scheduled.id, confirmedAt: expect.any(String) });
+      expect(restoredSchedule?.sourcePosts).toEqual([sourcePost]);
+      expect(restoredSchedule?.mediaIds).toEqual([]);
+      expect(await new PrismaScheduledPosts(otherClient).get(approved.scheduled.id, 'live')).toBeNull();
+      await automation.archivePlan(plan.id);
+      expect((await new PrismaScheduledPosts(otherClient).get(approved.scheduled.id, 'mock'))?.status).toBe('scheduled');
+      expect(send).not.toHaveBeenCalled();
+      await env.service.cancel(approved.scheduled.id);
+    } finally { await otherClient.$disconnect(); await env.runner.close(); runners.delete(env.runner); }
+  });
   it('delays jobs, executes once and preserves the completed record', async () => {
     const env = setup(); let sentAt = 0;
     const send = vi.spyOn(env.writer, 'publish').mockImplementation(async () => { sentAt = Date.now(); return { id: `delayed-${randomUUID()}` }; });

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   BudgetGuard, DomainError, FeedService, MemoryCache, MemoryKeywords, MemoryLedger,
   MemoryScheduledPosts, MemorySnapshots, MemoryTasks, MockReadAdapter, MockWriteAdapter,
-  PublishService, type Mode, type PublishTask, type WriteAdapter,
+  PublishService, type Mode, type Post, type PublishTask, type WriteAdapter,
 } from '@x-pulse/core';
 import { MemoryScheduler, RETRY_DELAYS_MS, SchedulerService, type ScheduledPublisher } from './index.js';
 
@@ -50,6 +50,25 @@ describe('durable scheduling orchestration', () => {
     env.advance(1000); await restored.tick();
     expect(send).toHaveBeenCalledTimes(1);
     expect((await env.service.list())[0]?.status).toBe('completed');
+  });
+  it('retains source media for preview without uploading or publishing source attachments', async () => {
+    const env = setup(); const send = vi.spyOn(env.writer, 'publish');
+    const source: Post = { id: '123', text: 'source', authorHandle: 'author', authorName: 'Author', lang: 'en', likes: 10, retweets: 2, replies: 1, views: 100, createdAt: env.now().toISOString(), url: 'https://x.com/author/status/123', mediaUrls: ['https://pbs.twimg.com/media/source.jpg'], media: [{ type: 'photo', url: 'https://pbs.twimg.com/media/source.jpg' }, { type: 'video', url: 'https://video.twimg.com/source.mp4', previewUrl: 'https://pbs.twimg.com/video.jpg' }], isReply: false, isRetweet: false };
+    const input = { ...env.input(), sourcePosts: [source] };
+    const result = await env.service.schedule(input);
+    source.text = 'later input mutation';
+    expect((await env.service.getByKey(input.idempotencyKey))?.sourcePosts?.[0]?.text).toBe('source');
+    expect(result.scheduled.mediaIds).toEqual([]);
+    env.advance(1000); await env.runner.tick();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[1] ?? []).toEqual([]);
+    expect((await env.service.getByKey(input.idempotencyKey))?.status).toBe('completed');
+  });
+  it('keeps idempotency lookups inside the scheduler mode', async () => {
+    const env = setup(); const result = await env.service.schedule(env.input());
+    const live = new SchedulerService({ store: env.store, publish: { publish: async () => published() }, feed: env.feed, keywords: env.keywords, budget: env.budget, cache: env.cache, mode: 'live', now: env.now });
+    expect(await live.getByKey(result.scheduled.idempotencyKey)).toBeNull();
+    expect((await env.service.getByKey(result.scheduled.idempotencyKey))?.id).toBe(result.scheduled.id);
   });
   it('rejects invalid time and URL fees before saving', async () => {
     const env = setup();

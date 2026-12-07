@@ -10,6 +10,9 @@
 .mediaNote { margin: 8px 0; color: #8a7280; font-size: 12px; line-height: 1.5; }
 .recordActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 9px; }
 .selectedRecord { background: #f7f7ff; box-shadow: inset 2px 0 var(--primary); }
+.sourcePosts { display: grid; gap: 8px; padding: 12px 14px; border-top: 1px solid var(--line); min-width: 0; }
+.sourcePosts h3 { margin: 0; font-size: 13px; color: #53627d; }
+.sourcePosts > p { margin: 0; color: #7f8a9d; font-size: 12px; line-height: 1.6; }
 
 @media (max-width: 620px) {
   .recordMeta { padding: 10px 12px; }

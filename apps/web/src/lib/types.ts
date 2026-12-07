@@ -1,4 +1,5 @@
 export type Mode = 'mock' | 'live';
+export interface PostMedia { type:'photo'|'video'|'animated_gif';url:string;previewUrl?:string;altText?:string }
 export interface Post {
     id: string;
     text: string;
@@ -13,6 +14,7 @@ export interface Post {
     createdAt: string;
     url: string;
     mediaUrls: string[];
+    media?: PostMedia[];
     isReply: boolean;
     isRetweet: boolean;
     hotScore?: number;
@@ -58,7 +60,7 @@ export interface Bookmark {
     createdAt: string;
 }
 export interface MediaAsset { id:string;mode:Mode;mimeType:'image/jpeg'|'image/png'|'image/webp';size:number;alt:string;version:number;createdAt:string;updatedAt:string;previewUrl?:string }
-export interface ScheduledPost { id:string;mode:Mode;content:string;allowUrl:boolean;splitUrlToReply:boolean;mediaIds:string[];mediaVersions:number[];scheduledAt:string;status:'scheduled'|'running'|'completed'|'blocked'|'failed'|'cancelled'|'uncertain';attempts:number;nextAttemptAt:string|null;error:string|null;createdAt:string;updatedAt:string }
+export interface ScheduledPost { id:string;mode:Mode;content:string;allowUrl:boolean;splitUrlToReply:boolean;mediaIds:string[];mediaVersions:number[];sourcePosts?:Post[];scheduledAt:string;status:'scheduled'|'running'|'completed'|'blocked'|'failed'|'cancelled'|'uncertain';attempts:number;nextAttemptAt:string|null;error:string|null;createdAt:string;updatedAt:string }
 export interface Draft {
     id: string;
     mode: Mode;

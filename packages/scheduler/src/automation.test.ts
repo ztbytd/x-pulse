@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { DomainError, MemoryAutomationStore, MemoryCache, MemoryTasks, type AutoPlan, type AutoPlanInput, type AutomationContentEngine, type AutomationPublisher, type PublishTask } from '@x-pulse/core';
+import { DomainError, MemoryAutomationStore, MemoryCache, MemoryTasks, type AutoPlan, type AutoPlanInput, type AutomationContentEngine, type AutomationPublisher, type Post, type PublishTask, type ScheduleInput, type ScheduledPost } from '@x-pulse/core';
 import { AutomationService, automationDay, automationTimes, validateAutoPlan } from './automation.js';
 
 function input(overrides: Partial<AutoPlanInput> = {}): AutoPlanInput {
@@ -22,8 +22,22 @@ function setup() {
     await tasks.create(task); return task;
   }) };
   const ensurePublisherReady = vi.fn(async () => {});
-  const service = new AutomationService({ store, cache, tasks, engine, publish, mode: 'live', now, ensurePublisherReady });
-  return { service, store, cache, tasks, engine, publish, now, ensurePublisherReady, at: (value: string) => { date = new Date(value); } };
+  const scheduledPosts = new Map<string, ScheduledPost>();
+  const scheduler = {
+    getByKey: vi.fn(async (key: string) => structuredClone(scheduledPosts.get(key) ?? null)),
+    schedule: vi.fn(async (body: ScheduleInput) => {
+      const existing = scheduledPosts.get(body.idempotencyKey);
+      if (existing) {
+        if (existing.content !== body.content || existing.scheduledAt !== body.scheduledAt) throw new DomainError('IDEMPOTENCY_CONFLICT', 409, '请求已变化');
+        return { scheduled: structuredClone(existing), queued: existing.status === 'scheduled' };
+      }
+      const row: ScheduledPost = { ...body, id: randomUUID(), mode: 'live', mediaIds: [], mediaVersions: [], status: 'scheduled', requestHash: 'fixture', attempts: 0, nextAttemptAt: null, publishedTaskId: null, error: null, createdAt: now().toISOString(), updatedAt: now().toISOString() };
+      scheduledPosts.set(body.idempotencyKey, structuredClone(row)); return { scheduled: row, queued: true };
+    }),
+  };
+  const refreshConfiguration = vi.fn(async () => {});
+  const service = new AutomationService({ store, cache, tasks, engine, publish, mode: 'live', now, ensurePublisherReady, scheduler, refreshConfiguration });
+  return { service, store, cache, tasks, engine, publish, now, ensurePublisherReady, scheduler, scheduledPosts, refreshConfiguration, at: (value: string) => { date = new Date(value); } };
 }
 
 describe('automatic publication planning', () => {
@@ -248,5 +262,134 @@ describe('automatic content generation and publication', () => {
     s.publish.publish.mockClear(); s.at('2026-12-07T01:00:00Z'); await s.service.tick();
     expect(s.publish.publish).not.toHaveBeenCalled();
     expect((await s.store.getRun(ready.id, 'live'))?.reason).toContain('近期已发布内容');
+  });
+});
+
+describe('human approval before scheduling', () => {
+  const one = () => input({ dailyCount: 1, fixedTimes: ['14:00'], runMode: 'review' });
+  it('validates review and hot-post settings without accepting malformed limits', () => {
+    expect(validateAutoPlan(one())).toMatchObject({ runMode: 'review', useXHotPosts: false, hotPostWindowHours: 24 });
+    for (const change of [{ useXHotPosts: 'true' }, { hotPostWindowHours: 48 }, { hotPostMinLikes: -1 }, { hotPostMinViews: 1.5 }]) expect(() => validateAutoPlan({ ...one(), ...change })).toThrow(DomainError);
+  });
+  it('generates a paused plan early, refreshes configuration per candidate and never publishes a legacy publish plan', async () => {
+    const s = setup(), plan = await s.service.savePlan(input());
+    const content = ['代充便宜的部分往往藏在账号控制权里，购买之前先问清楚服务由谁登录。', '开源模型的体验差异，实际常常来自上下文处理和工具调用的稳定程度。', '写作工具每天增加新功能，能否减少修改次数，比参数列表长短更有参考价值。'];
+    let index = 0;
+    vi.mocked(s.engine.generate).mockImplementation(async ({ sources }) => ({ text: content[index++]!, topic: `观察${index}`, sourceIds: sources.map(row => row.id), skipReason: null }));
+    const [runs] = await Promise.all([s.service.generateDay(plan.id), s.service.generateDay(plan.id)]);
+    expect(runs.map(row => row.status)).toEqual(['draft', 'draft', 'draft']);
+    expect(s.engine.generate).toHaveBeenCalledTimes(3);
+    expect(s.refreshConfiguration).toHaveBeenCalledTimes(3);
+    expect(s.engine.ensureReady).toHaveBeenCalledWith(expect.objectContaining({ id: plan.id }));
+    expect(s.publish.publish).not.toHaveBeenCalled(); expect(s.scheduler.schedule).not.toHaveBeenCalled();
+  });
+  it('keeps enabled review mode waiting for confirmation after its scheduled time', async () => {
+    const s = setup(), plan = await s.service.savePlan({ ...one(), enabled: true });
+    s.at('2026-12-07T05:50:00Z'); await s.service.tick();
+    s.at('2026-12-07T06:01:00Z'); await s.service.tick();
+    expect((await s.service.listRuns({ planId: plan.id, day: '2026-12-07' }))[0]?.status).toBe('draft');
+    expect(s.publish.publish).not.toHaveBeenCalled(); expect(s.scheduler.schedule).not.toHaveBeenCalled();
+  });
+  it('lets a manual retry recover an interrupted paused preparation without an automatic paid retry', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), [run] = await s.service.ensureDay(plan.id);
+    await s.store.updateRun({ ...run!, status: 'researching', updatedAt: '2026-12-06T23:00:00Z' }, 'pending');
+    await s.service.tick();
+    expect(s.engine.generate).not.toHaveBeenCalled();
+    expect((await s.store.getRun(run!.id, 'live'))?.status).toBe('researching');
+    const [recovered] = await s.service.generateDay(plan.id);
+    expect(recovered).toMatchObject({ id: run!.id, status: 'draft', attempts: 1 });
+    await s.service.generateDay(plan.id);
+    expect(s.engine.generate).toHaveBeenCalledTimes(1);
+    expect(s.scheduler.schedule).not.toHaveBeenCalled(); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('never automatically restarts an interrupted preparation for an enabled plan', async () => {
+    const s = setup(), plan = await s.service.savePlan({ ...one(), enabled: true }), [run] = await s.service.ensureDay(plan.id);
+    await s.store.updateRun({ ...run!, status: 'researching' }, 'pending');
+    s.at('2026-12-07T05:50:00Z'); await s.service.tick();
+    expect((await s.store.getRun(run!.id, 'live'))?.status).toBe('skipped');
+    expect(s.engine.search).not.toHaveBeenCalled(); expect(s.engine.generate).not.toHaveBeenCalled();
+    expect(s.scheduler.schedule).not.toHaveBeenCalled(); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('lets an explicit retry recover a failed candidate after the content service is fixed', async () => {
+    const s = setup(), plan = await s.service.savePlan(one());
+    vi.mocked(s.engine.generate).mockRejectedValueOnce(new DomainError('CONTENT_SERVICE_UNAVAILABLE', 503, 'temporary outage'));
+    const [failed] = await s.service.generateDay(plan.id);
+    expect(failed?.status).toBe('failed');
+    await s.store.updateRun({ ...failed!, checks: ['旧错误检查结果'], attempts: 7 }, 'failed');
+    await s.service.tick(); expect(s.engine.generate).toHaveBeenCalledTimes(1);
+    const [retried] = await s.service.generateDay(plan.id);
+    expect(retried).toMatchObject({ id: failed!.id, status: 'draft', attempts: 1 });
+    expect(retried?.checks).not.toContain('旧错误检查结果');
+    expect(s.engine.generate).toHaveBeenCalledTimes(2);
+    expect(s.scheduler.schedule).not.toHaveBeenCalled(); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('uses X sources, retains photos and videos for preview, and queues only after explicit approval', async () => {
+    const s = setup(), plan = await s.service.savePlan({ ...one(), useXHotPosts: true, hotPostWindowHours: 168, hotPostMinLikes: 100, hotPostMinViews: 1000 });
+    const post: Post = { id: '123456', text: '一个短热帖', authorHandle: 'author', authorName: 'Author', lang: 'zh', likes: 120, retweets: 12, replies: 5, views: 3000, createdAt: '2026-12-05T00:00:00Z', url: 'https://x.com/author/status/123456', mediaUrls: ['https://pbs.twimg.com/media/image.jpg'], media: [{ type: 'photo', url: 'https://pbs.twimg.com/media/image.jpg' }, { type: 'video', url: 'https://video.twimg.com/video.mp4', previewUrl: 'https://pbs.twimg.com/video.jpg' }], isReply: false, isRetweet: false };
+    s.engine.hotPosts = vi.fn(async () => [{ id: 'hot-1', title: '热门讨论', url: post.url, content: post.text, publishedAt: post.createdAt, xPost: post }]);
+    const [run] = await s.service.generateDay(plan.id);
+    expect(run?.status).toBe('draft'); expect(s.engine.search).not.toHaveBeenCalled(); expect(s.engine.hotPosts).toHaveBeenCalled();
+    const approved = await s.service.approveRun(run!.id);
+    expect(approved.run).toMatchObject({ status: 'queued', queuedScheduleId: approved.scheduled.id, confirmedAt: s.now().toISOString() });
+    expect(approved.scheduled.sourcePosts?.[0]?.media).toEqual(post.media);
+    expect(approved.scheduled.mediaIds).toEqual([]); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('prevents concurrent or repeated confirmations from creating multiple queued posts', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), [run] = await s.service.generateDay(plan.id);
+    const results = await Promise.all([s.service.approveRun(run!.id), s.service.approveRun(run!.id), s.service.approveRun(run!.id)]);
+    expect(new Set(results.map(row => row.scheduled.id)).size).toBe(1);
+    expect(s.scheduledPosts.size).toBe(1);
+    expect(results[0]?.scheduled.idempotencyKey).toBe(`auto-approved-${run!.id}`);
+    await expect(s.service.approveRun(run!.id, { content: '确认后另一个正文' })).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
+    expect(s.scheduledPosts.size).toBe(1);
+  });
+  it('rechecks edited text and does not carry an old AI verdict into the edited post', async () => {
+    const s = setup(), plan = await s.service.savePlan({ ...one(), forbiddenWords: ['泄密'] }), [run] = await s.service.generateDay(plan.id);
+    for (const content of ['泄密内容', '访问 https://example.com', '先声明，这个工具挺方便', '太'.repeat(141), '']) await expect(s.service.approveRun(run!.id, { content })).rejects.toMatchObject({ code: 'AUTOMATION_CONTENT_INVALID' });
+    expect(s.scheduledPosts.size).toBe(0);
+    const edited = '代充便宜之前，先看账号控制权交给谁，能不能自己修改密码。';
+    const result = await s.service.approveRun(run!.id, { content: edited });
+    expect(result.scheduled.content).toBe(edited);
+    expect(result.run.checks).toContain('人工编辑并确认');
+    expect(result.run.checks).not.toContain('AI 内容复核通过');
+    expect(s.engine.review).toHaveBeenCalledTimes(1);
+  });
+  it('requires expired previews to move to a future time on the original date', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), [run] = await s.service.generateDay(plan.id);
+    s.at('2026-12-07T06:01:00Z');
+    await expect(s.service.approveRun(run!.id)).rejects.toThrow('原计划日期');
+    await expect(s.service.approveRun(run!.id, { scheduledAt: '2026-12-08T06:00:00Z' })).rejects.toThrow('原计划日期');
+    const result = await s.service.approveRun(run!.id, { scheduledAt: '2026-12-07T07:00:00Z' });
+    expect(result.scheduled.scheduledAt).toBe('2026-12-07T07:00:00.000Z');
+  });
+  it('recovers a durable schedule after the automation save was interrupted, even after archiving', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), [run] = await s.service.generateDay(plan.id);
+    const update = s.store.updateRun.bind(s.store);
+    const interrupted = vi.spyOn(s.store, 'updateRun').mockImplementation(async (row, expected) => { if (row.status === 'queued') throw new Error('write interrupted'); return update(row, expected); });
+    await expect(s.service.approveRun(run!.id)).rejects.toThrow('write interrupted');
+    interrupted.mockRestore(); expect(s.scheduledPosts.size).toBe(1);
+    await s.service.archivePlan(plan.id); s.at('2026-12-07T08:00:00Z'); await s.service.tick();
+    const recovered = await s.store.getRun(run!.id, 'live');
+    expect(recovered?.status).toBe('queued');
+    const retry = await s.service.approveRun(run!.id);
+    expect(retry.scheduled.id).toBe(recovered?.queuedScheduleId); expect(s.scheduledPosts.size).toBe(1);
+    expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('leaves confirmed queues in the workbench when plans are paused or archived, and does not revive cancellations', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), [run] = await s.service.generateDay(plan.id);
+    const result = await s.service.approveRun(run!.id);
+    await s.service.savePlan({ ...plan, enabled: false }, plan.id); await s.service.archivePlan(plan.id);
+    expect((await s.store.getRun(run!.id, 'live'))?.status).toBe('queued');
+    s.scheduledPosts.set(result.scheduled.idempotencyKey, { ...result.scheduled, status: 'cancelled' });
+    expect(await s.service.approveRun(run!.id)).toMatchObject({ queued: false, scheduled: { id: result.scheduled.id, status: 'cancelled' } });
+    expect(s.scheduledPosts.size).toBe(1);
+  });
+  it('keeps trial runs read-only and rejects confirmation for invalidated plan revisions', async () => {
+    const s = setup(), plan = await s.service.savePlan(one()), trial = await s.service.trial(plan.id);
+    await expect(s.service.approveRun(trial.id)).rejects.toMatchObject({ code: 'AUTOMATION_RUN_LOCKED' });
+    const [run] = await s.service.generateDay(plan.id);
+    await s.service.savePlan({ ...plan, prompt: '调整了内容要求' }, plan.id);
+    await expect(s.service.approveRun(run!.id)).rejects.toMatchObject({ code: 'AUTOMATION_RUN_LOCKED' });
+    expect(s.scheduledPosts.size).toBe(0);
   });
 });

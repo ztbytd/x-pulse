@@ -2,6 +2,13 @@ export type Mode = 'mock' | 'live';
 export type UsageKind = 'read' | 'write' | 'trends';
 export type UsageStatus = 'reserved' | 'charged' | 'released' | 'uncertain';
 
+export interface PostMedia {
+  type: 'photo' | 'video' | 'animated_gif';
+  url: string;
+  previewUrl?: string;
+  altText?: string;
+}
+
 export interface Post {
   id: string;
   text: string;
@@ -16,6 +23,7 @@ export interface Post {
   createdAt: string;
   url: string;
   mediaUrls: string[];
+  media?: PostMedia[];
   isReply: boolean;
   isRetweet: boolean;
   hotScore?: number;

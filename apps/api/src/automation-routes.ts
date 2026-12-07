@@ -18,7 +18,9 @@ const planSchema = z.object({
   scheduleMode: z.enum(['fixed', 'interval', 'random']), fixedTimes: z.array(time).max(20),
   windowStart: time, windowEnd: time, intervalMinutes: z.number().int().min(1).max(1440), minIntervalMinutes: z.number().int().min(1).max(1440),
   language: z.string().trim().min(1).max(32), maxWeightedLength: z.number().int().min(40).max(280), allowLinks: z.boolean(), hashtags: lines(5, 41),
-  forbiddenWords: lines(200, 100), excludedKeywords: lines(100), forbiddenTopics: lines(50, 200), runMode: z.enum(['publish', 'draft']), recency: z.enum(['day', 'week', 'month', 'any']),
+  forbiddenWords: lines(200, 100), excludedKeywords: lines(100), forbiddenTopics: lines(50, 200), runMode: z.enum(['publish', 'draft', 'review']), recency: z.enum(['day', 'week', 'month', 'any']),
+  useXHotPosts: z.boolean().default(false), hotPostWindowHours: z.union([z.literal(24), z.literal(168)]).default(24),
+  hotPostMinLikes: z.number().int().min(0).max(1_000_000_000).default(100), hotPostMinViews: z.number().int().min(0).max(1_000_000_000).default(1000),
 }).strict();
 const idSchema = z.object({ id: z.string().uuid() }).strict();
 const provider = z.enum(['deepseek', 'tavily', 'exa', 'brave']);
@@ -65,7 +67,9 @@ export function registerAutomationRoutes(app: FastifyInstance, options: Automati
     return { runs: await service.listRuns(query) };
   });
   app.post('/api/v1/automation/plans/:id/preview-day', async request => { const { id } = parse(idSchema, request.params); const { day } = parse(z.object({ day: date.optional() }).strict(), request.body); return { runs: await service.ensureDay(id, day) }; });
+  app.post('/api/v1/automation/plans/:id/generate-day', async request => { const { id } = parse(idSchema, request.params); const { day } = parse(z.object({ day: date.optional() }).strict(), request.body); limitTest(request); return { runs: await service.generateDay(id, day) }; });
   app.post('/api/v1/automation/plans/:id/trial', async request => { const { id } = parse(idSchema, request.params); parse(z.object({}).strict(), request.body); limitTest(request); return { run: await service.trial(id) }; });
+  app.post('/api/v1/automation/runs/:id/approve', async request => { const { id } = parse(idSchema, request.params); const input = parse(z.object({ content: z.string().max(10000).optional(), scheduledAt: z.string().datetime({ offset: true }).optional() }).strict(), request.body); return service.approveRun(id, input); });
   app.post('/api/v1/automation/runs/:id/skip', async request => { const { id } = parse(idSchema, request.params); parse(z.object({}).strict(), request.body); return { run: await service.skipRun(id) }; });
   app.patch('/api/v1/automation/runs/:id', async request => { const { id } = parse(idSchema, request.params); const { scheduledAt } = parse(z.object({ scheduledAt: z.string().datetime({ offset: true }) }).strict(), request.body); return { run: await service.rescheduleRun(id, scheduledAt) }; });
 }

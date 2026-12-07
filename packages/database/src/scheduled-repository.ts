@@ -1,16 +1,16 @@
-import type { Mode, ScheduledPost, ScheduledStore, ScheduleStatus } from '@x-pulse/core';
+import type { Mode, Post, ScheduledPost, ScheduledStore, ScheduleStatus } from '@x-pulse/core';
 import { PrismaClient, Prisma } from './generated/prisma/client.js';
 
 function fromRow(row: Prisma.ScheduledPostGetPayload<object>): ScheduledPost {
   if (row.mode !== 'mock' && row.mode !== 'live') throw new Error('Invalid scheduled post mode');
   return {
-    ...row, mode: row.mode, mediaIds: row.mediaIds as string[], mediaVersions: row.mediaVersions as number[],
+    ...row, mode: row.mode, mediaIds: row.mediaIds as string[], mediaVersions: row.mediaVersions as number[], sourcePosts: row.sourcePosts as unknown as Post[],
     scheduledAt: row.scheduledAt.toISOString(), nextAttemptAt: row.nextAttemptAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
   };
 }
 function data(row: ScheduledPost) {
-  return { ...row, scheduledAt: new Date(row.scheduledAt), nextAttemptAt: row.nextAttemptAt ? new Date(row.nextAttemptAt) : null, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
+  return { ...row, sourcePosts: (row.sourcePosts ?? []) as unknown as Prisma.InputJsonValue, scheduledAt: new Date(row.scheduledAt), nextAttemptAt: row.nextAttemptAt ? new Date(row.nextAttemptAt) : null, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
 }
 
 export class PrismaScheduledPosts implements ScheduledStore {

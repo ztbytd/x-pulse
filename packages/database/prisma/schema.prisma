@@ -99,6 +99,7 @@ model ScheduledPost {
   splitUrlToReply  Boolean        @default(false) @map("split_url_to_reply")
   mediaIds        Json           @default("[]") @map("media_ids")
   mediaVersions   Json           @default("[]") @map("media_versions")
+  sourcePosts     Json           @default("[]") @map("source_posts")
   idempotencyKey  String         @unique @map("idempotency_key")
   requestHash     String         @map("request_hash")
   scheduledAt     DateTime       @map("scheduled_at") @db.Timestamptz(3)

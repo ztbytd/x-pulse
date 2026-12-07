@@ -2,14 +2,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   analyzePostText, DomainError, type AutoPlan, type AutoPlanInput, type AutoRun, type AutoRunQuery, type AutoRunStatus,
   type AutomationContentEngine, type AutomationPublisher, type AutomationStore,
-  type CacheStore, type GeneratedPost, type Mode, type ResearchSource, type TaskStore,
+  type CacheStore, type GeneratedPost, type Mode, type ResearchSource, type ScheduledPost, type TaskStore,
 } from '@x-pulse/core';
+import type { SchedulerService } from './service.js';
 
 const minute = 60_000;
 const generationLead = 10 * minute;
 const lateTolerance = 2 * minute;
 const pendingStatuses: AutoRunStatus[] = ['pending', 'researching', 'ready'];
-const consumedStatuses: AutoRunStatus[] = ['published', 'publishing', 'uncertain', 'draft'];
+const consumedStatuses: AutoRunStatus[] = ['published', 'publishing', 'uncertain', 'draft', 'queued'];
 const clockPattern = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const defensive = /这(?:并)?不是.{0,30}而是|我(?:并)?不是.{0,30}(?:只是|而是)|不要误会|不构成.{0,16}建议|仅供参考|先声明|声明一下|并不是说|并不意味着|并非.{0,30}而是|不是为了.{0,30}而是/i;
 
@@ -96,10 +97,13 @@ export function validateAutoPlan(input: unknown, now = new Date()): AutoPlanInpu
   const hashtags = list(value.hashtags, '标签', 5, 41).map(tag => tag.replace(/^#/, ''));
   if (hashtags.some(tag => !/^[\p{L}\p{N}_]{1,40}$/u.test(tag))) invalid('标签仅支持文字、数字和下划线。');
   const runMode = value.runMode ?? 'draft', recency = value.recency ?? 'day';
-  if (!['publish', 'draft'].includes(String(runMode)) || !['day', 'week', 'month', 'any'].includes(String(recency))) invalid('执行方式或检索时间范围无效。');
+  if (!['publish', 'draft', 'review'].includes(String(runMode)) || !['day', 'week', 'month', 'any'].includes(String(recency))) invalid('执行方式或检索时间范围无效。');
   if (value.enabled !== undefined && typeof value.enabled !== 'boolean') invalid('启停状态无效。');
   if (value.allowLinks !== undefined && typeof value.allowLinks !== 'boolean') invalid('链接设置无效。');
-  return { name, keywords, prompt, enabled: value.enabled === true, dailyCount, timezone, startDate, endDate, scheduleMode: scheduleMode as AutoPlanInput['scheduleMode'], fixedTimes, windowStart, windowEnd, intervalMinutes, minIntervalMinutes, language, maxWeightedLength: integer(value.maxWeightedLength, 280, 40, 280, '发布长度'), allowLinks: value.allowLinks === true, hashtags, forbiddenWords: list(value.forbiddenWords, '禁词', 200, 100), excludedKeywords: list(value.excludedKeywords, '排除关键词', 100, 120), forbiddenTopics: list(value.forbiddenTopics, '禁止话题', 50, 200), runMode: runMode as AutoPlanInput['runMode'], recency: recency as AutoPlanInput['recency'] };
+  if (value.useXHotPosts !== undefined && typeof value.useXHotPosts !== 'boolean') invalid('X 热帖筛选设置无效。');
+  const hotPostWindowHours = value.hotPostWindowHours ?? 24;
+  if (hotPostWindowHours !== 24 && hotPostWindowHours !== 168) invalid('X 热帖时间范围无效。');
+  return { name, keywords, prompt, enabled: value.enabled === true, dailyCount, timezone, startDate, endDate, scheduleMode: scheduleMode as AutoPlanInput['scheduleMode'], fixedTimes, windowStart, windowEnd, intervalMinutes, minIntervalMinutes, language, maxWeightedLength: integer(value.maxWeightedLength, 280, 40, 280, '发布长度'), allowLinks: value.allowLinks === true, hashtags, forbiddenWords: list(value.forbiddenWords, '禁词', 200, 100), excludedKeywords: list(value.excludedKeywords, '排除关键词', 100, 120), forbiddenTopics: list(value.forbiddenTopics, '禁止话题', 50, 200), runMode: runMode as AutoPlanInput['runMode'], recency: recency as AutoPlanInput['recency'], useXHotPosts: value.useXHotPosts === true, hotPostWindowHours, hotPostMinLikes: integer(value.hotPostMinLikes, 0, 0, 1_000_000_000, '热帖最低点赞'), hotPostMinViews: integer(value.hotPostMinViews, 0, 0, 1_000_000_000, '热帖最低浏览') };
 }
 
 export function automationTimes(plan: AutoPlan, day: string): string[] {
@@ -149,6 +153,7 @@ function reasonFor(error: unknown): string {
 export interface AutomationOptions {
   store: AutomationStore; engine: AutomationContentEngine; publish: AutomationPublisher; tasks: TaskStore;
   cache: CacheStore; mode: Mode; now?: () => Date; refreshConfiguration?: () => Promise<void>; ensurePublisherReady?: () => Promise<void>;
+  scheduler?: Pick<SchedulerService, 'schedule' | 'getByKey'>;
 }
 export class AutomationService {
   readonly now: () => Date;
@@ -163,7 +168,7 @@ export class AutomationService {
     const value = validateAutoPlan(input, this.now()), key = id ?? randomUUID();
     return this.options.cache.withLock(this.planLock(key), async () => {
       const existing = id ? await this.requirePlan(id) : null;
-      if (value.enabled) await this.options.engine.ensureReady();
+      if (value.enabled) await this.options.engine.ensureReady(value);
       if (value.enabled && value.runMode === 'publish') await this.options.ensurePublisherReady?.();
       const now = this.now().toISOString();
       const plan: AutoPlan = { ...value, id: key, mode: this.options.mode, revision: (existing?.revision ?? 0) + 1, archived: false, createdAt: existing?.createdAt ?? now, updatedAt: now };
@@ -173,7 +178,7 @@ export class AutomationService {
     });
   }
   private async invalidateRuns(planId: string, reason: string) {
-    for (const run of await this.listRuns({ planId, limit: 10000 })) if (pendingStatuses.includes(run.status)) {
+    for (const run of await this.listRuns({ planId, limit: 10000 })) if (pendingStatuses.includes(run.status) || (run.status === 'draft' && !run.day.startsWith('trial:'))) {
       const expected = run.status; run.status = 'skipped'; run.reason = reason; run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, expected);
     }
   }
@@ -232,12 +237,90 @@ export class AutomationService {
   async trial(planId: string): Promise<AutoRun> {
     return this.options.cache.withLock(`auto-trial:${this.options.mode}:${planId}`, async () => {
       const plan = await this.requirePlan(planId);
-      await this.options.refreshConfiguration?.(); await this.options.engine.ensureReady();
+      await this.options.refreshConfiguration?.(); await this.options.engine.ensureReady(plan);
       let run = await this.options.store.createRun(this.blankRun(plan, `trial:${randomUUID()}`, 0, this.now().toISOString()));
       run.status = 'researching'; run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, 'pending');
-      try { run = await this.prepare(run, plan, true); }
+      try { run = await this.prepare(run, plan, 'trial'); }
       catch (error) { run.status = 'failed'; run.reason = reasonFor(error); run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, 'researching'); }
       return (await this.options.store.getRun(run.id, this.options.mode))!;
+    });
+  }
+  async generateDay(planId: string, day?: string): Promise<AutoRun[]> {
+    const plan = await this.requirePlan(planId), target = day ?? automationDay(this.now(), plan.timezone);
+    if (!isDay(target)) invalid('排期日期需要使用 YYYY-MM-DD 格式。');
+    return this.options.cache.withLock(`auto-preview:${this.options.mode}:${planId}:${target}`, async () => {
+      const rows = await this.ensureDay(planId, target);
+      for (const row of rows) await this.options.cache.withLock(`auto-run:${this.options.mode}:${row.id}`, async () => {
+        let run = await this.requireRun(row.id);
+        const latest = await this.requirePlan(planId);
+        if (!['pending', 'researching', 'failed'].includes(run.status) || run.planRevision !== latest.revision || Date.parse(run.scheduledAt) <= this.now().getTime()) return;
+        // A live preparation owns this same run lock. Only an explicit manual
+        // retry may restart a preparation whose previous owner was interrupted.
+        const expected = run.status;
+        if (expected === 'researching' || expected === 'failed') {
+          run.content = ''; run.topic = ''; run.sources = []; run.sourceIds = []; run.checks = []; run.attempts = 0;
+          run.reason = expected === 'researching' ? '正在手动重试上次中断的生成。' : '正在手动重试上次失败的生成。';
+        }
+        run.status = 'researching'; run.updatedAt = this.now().toISOString();
+        if (!await this.options.store.updateRun(run, expected)) return;
+        try {
+          // Each candidate can consume separate research/model reservations.
+          await this.options.refreshConfiguration?.(); await this.options.engine.ensureReady(latest);
+          run = await this.prepare(run, latest, 'preview');
+        } catch (error) { run.status = 'failed'; run.reason = reasonFor(error); run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, 'researching'); }
+      });
+      return (await this.listRuns({ planId, day: target, limit: 1000 })).sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt));
+    });
+  }
+  private approvalKey(run: AutoRun): string { return `auto-approved-${run.id}`; }
+  private async rememberScheduled(run: AutoRun, scheduled: ScheduledPost): Promise<AutoRun> {
+    const expected = run.status;
+    run.status = 'queued'; run.queuedScheduleId = scheduled.id; run.confirmedAt ??= scheduled.createdAt;
+    run.content = scheduled.content; run.scheduledAt = scheduled.scheduledAt;
+    run.reason = '已确认，后续发送与取消请在发帖工作台管理。'; run.updatedAt = this.now().toISOString();
+    if (!await this.options.store.updateRun(run, expected)) throw new DomainError('AUTOMATION_CONFLICT', 409, '任务状态已变化，请刷新后核对待发送。');
+    return run;
+  }
+  async approveRun(id: string, input: { content?: string; scheduledAt?: string } = {}): Promise<{ run: AutoRun; scheduled: ScheduledPost; queued: boolean }> {
+    const scheduler = this.options.scheduler;
+    if (!scheduler) throw new DomainError('SCHEDULER_UNAVAILABLE', 503, '排期服务暂不可用。');
+    return this.options.cache.withLock(`auto-run:${this.options.mode}:${id}`, async () => {
+      const first = await this.requireRun(id);
+      return this.options.cache.withLock(this.planLock(first.planId), async () => {
+        let run = await this.requireRun(id);
+        // The scheduler write can survive a crash before the automation row is saved.
+        // Recover it before checking revisions, time, or a newly paused/archived plan.
+        const existing = await scheduler.getByKey(this.approvalKey(run));
+        if (existing) {
+          run = await this.rememberScheduled(run, existing);
+          if ((input.content !== undefined && input.content.trim() !== existing.content) || (input.scheduledAt !== undefined && Date.parse(input.scheduledAt) !== Date.parse(existing.scheduledAt))) throw new DomainError('IDEMPOTENCY_CONFLICT', 409, '该内容已确认，修改或取消请在发帖工作台操作。');
+          const restored = await scheduler.schedule({ content: existing.content, scheduledAt: existing.scheduledAt, allowUrl: existing.allowUrl, splitUrlToReply: existing.splitUrlToReply, idempotencyKey: existing.idempotencyKey, ...(existing.sourcePosts?.length ? { sourcePosts: existing.sourcePosts } : {}) });
+          return { run, ...restored };
+        }
+        if (run.status !== 'draft' || run.day.startsWith('trial:')) throw new DomainError('AUTOMATION_RUN_LOCKED', 409, '仅待确认的计划草稿可以加入待发送。');
+        const plan = await this.requirePlan(run.planId);
+        if (run.planRevision !== plan.revision) throw new DomainError('AUTOMATION_CONFLICT', 409, '计划已修改，请重新生成预览。');
+        const target = new Date(input.scheduledAt ?? run.scheduledAt);
+        if (!Number.isFinite(target.getTime()) || target.getTime() <= this.now().getTime() || automationDay(target, plan.timezone) !== run.day) invalid('确认时间必须在原计划日期内且晚于当前时间。');
+        const content = input.content === undefined ? run.content : text(input.content, '正文', 10000);
+        const siblings = (await this.listRuns({ planId: run.planId, day: run.day, limit: 1000 })).filter(row => row.id !== run.id);
+        if (siblings.filter(row => consumedStatuses.includes(row.status)).length >= plan.dailyCount) invalid('当日篇数已完成，请选择其他日期。');
+        if (siblings.some(row => !['skipped', 'failed'].includes(row.status) && Math.abs(Date.parse(row.scheduledAt) - target.getTime()) < plan.minIntervalMinutes * minute)) invalid('确认时间与其他任务小于最短间隔。');
+        const recent = await this.recent();
+        const previous = await this.listRuns({ planId: plan.id, statuses: ['published'], limit: 200 });
+        const failures = this.validateContent({ text: content, topic: run.topic, sourceIds: run.sourceIds, skipReason: null }, run.sources, plan, [...recent.map(row => row.content), ...siblings.filter(row => ['draft', 'queued'].includes(row.status)).map(row => row.content)], previous);
+        if (failures.length) throw new DomainError('AUTOMATION_CONTENT_INVALID', 422, failures.join(' '));
+        const edited = content !== run.content;
+        if (edited) {
+          // An old model verdict does not apply to a later human edit.
+          run.checks = ['人工编辑并确认', '长度与链接规则通过', '禁词检查通过', '近期内容去重通过', '防御性表达检查通过'];
+          run.content = content; run.updatedAt = this.now().toISOString();
+          if (!await this.options.store.updateRun(run, 'draft')) throw new DomainError('AUTOMATION_CONFLICT', 409, '任务状态已变化，请刷新后重试。');
+        }
+        const sourcePosts = [...new Map(run.sources.filter(source => run.sourceIds.includes(source.id) && source.xPost).map(source => [source.xPost!.id, source.xPost!])).values()];
+        const result = await scheduler.schedule({ content, scheduledAt: target.toISOString(), allowUrl: plan.allowLinks, splitUrlToReply: false, idempotencyKey: this.approvalKey(run), ...(sourcePosts.length ? { sourcePosts } : {}) });
+        return { ...result, run: await this.rememberScheduled(run, result.scheduled) };
+      });
     });
   }
   private async recent() {
@@ -246,9 +329,10 @@ export class AutomationService {
   }
   private cleanSources(sources: ResearchSource[], plan: AutoPlanInput): ResearchSource[] {
     const seen = new Set<string>();
-    const days = { day: 1, week: 7, month: 31, any: Infinity }[plan.recency];
+    const days = plan.useXHotPosts ? (plan.hotPostWindowHours ?? 24) / 24 : { day: 1, week: 7, month: 31, any: Infinity }[plan.recency];
     return sources.filter(source => {
-      if (!source || !source.id || typeof source.title !== 'string' || typeof source.content !== 'string' || source.content.trim().length < 40) return false;
+      if (!source || !source.id || typeof source.title !== 'string' || typeof source.content !== 'string' || source.content.trim().length < (source.xPost?.id ? 1 : 40)) return false;
+      if (plan.useXHotPosts && (!source.xPost || source.xPost.likes < (plan.hotPostMinLikes ?? 0) || source.xPost.views < (plan.hotPostMinViews ?? 0) || !Number.isFinite(Date.parse(source.xPost.createdAt)) || Date.parse(source.xPost.createdAt) < this.now().getTime() - (plan.hotPostWindowHours ?? 24) * 3600_000)) return false;
       try { const url = new URL(source.url); if (url.protocol !== 'https:' || url.username || url.password || seen.has(url.href)) return false; seen.add(url.href); } catch { return false; }
       if (plan.excludedKeywords.some(word => normalized(source.title + source.content).includes(normalized(word)))) return false;
       if (source.publishedAt) { const date = Date.parse(source.publishedAt); if (!Number.isFinite(date) || date > this.now().getTime() + 86400_000 || date < this.now().getTime() - days * 86400_000) return false; }
@@ -270,14 +354,22 @@ export class AutomationService {
     if (/(?:今天|今日|刚刚|最新)/.test(content) && !sources.filter(source => generated.sourceIds.includes(source.id)).some(source => source.publishedAt && Date.parse(source.publishedAt) > this.now().getTime() - 86400_000)) failures.push('时效性表达缺少近期日期来源。');
     return failures;
   }
-  private async prepare(run: AutoRun, plan: AutoPlan, trial: boolean): Promise<AutoRun> {
+  private async prepare(run: AutoRun, plan: AutoPlan, execution: 'trial' | 'preview' | 'scheduled'): Promise<AutoRun> {
+    const trial = execution === 'trial';
     const recent = await this.recent();
-    const recentPosts = recent.slice(0, 20).map(row => row.content.slice(0, 180));
+    const candidates = trial ? [] : (await this.listRuns({ planId: plan.id, day: run.day, statuses: ['draft', 'queued'], limit: 1000 })).filter(row => row.id !== run.id);
+    const recentContent = [...candidates.map(row => row.content), ...recent.map(row => row.content)];
+    const recentPosts = recentContent.slice(0, 20).map(content => content.slice(0, 180));
     const keyword = plan.keywords[run.slot % Math.max(1, plan.keywords.length)] ?? plan.prompt;
     const queryPlan = { ...plan, keywords: plan.keywords.length ? [keyword, ...plan.keywords.filter(item => item !== keyword)] : [] };
     const queries = this.options.engine.queries ? await this.options.engine.queries({ plan: queryPlan, recentPosts }) : [keyword];
     const rawSources: ResearchSource[] = [];
-    for (const query of [...new Set(queries.map(value => value.trim()).filter(Boolean))].slice(0, 2)) rawSources.push(...await this.options.engine.search({ query: query.slice(0, 128), language: plan.language, recency: plan.recency, maxResults: 5 }));
+    for (const query of [...new Set(queries.map(value => value.trim()).filter(Boolean))].slice(0, 2)) {
+      if (plan.useXHotPosts) {
+        if (!this.options.engine.hotPosts) throw new DomainError('SEARCH_NOT_CONFIGURED', 503, 'X 热帖检索服务尚未配置。');
+        rawSources.push(...await this.options.engine.hotPosts({ plan, query: query.slice(0, 128), maxResults: 5 }));
+      } else rawSources.push(...await this.options.engine.search({ query: query.slice(0, 128), language: plan.language, recency: plan.recency, maxResults: 5 }));
+    }
     const sources = this.cleanSources(rawSources, plan).map((source, index) => ({ ...source, id: `source-${index + 1}` }));
     run.sources = sources;
     if (!sources.length) { run.status = 'skipped'; run.reason = '检索资料不足或不符合时间、排除条件，本次跳过。'; run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, 'researching'); return run; }
@@ -290,7 +382,7 @@ export class AutomationService {
       generated.text = generated.text.trim();
       const missingTags = plan.hashtags.filter(tag => !generated.text.includes('#' + tag));
       if (missingTags.length) generated.text += ' ' + missingTags.map(tag => '#' + tag).join(' ');
-      feedback = this.validateContent(generated, sources, plan, recent.map(row => row.content), previous);
+      feedback = this.validateContent(generated, sources, plan, recentContent, previous);
       if (!feedback.length) {
         const review = await this.options.engine.review({ plan, sources, generated });
         if (!review.approved) feedback = review.reasons.length ? review.reasons.slice(0, 8).map(reason => reason.slice(0, 300)) : ['内容复核未通过。'];
@@ -298,14 +390,14 @@ export class AutomationService {
       if (feedback.length) { run.checks = feedback; continue; }
       run.content = generated.text.trim(); run.topic = generated.topic.slice(0, 200); run.sourceIds = [...new Set(generated.sourceIds)];
       run.checks = ['来源校验通过', '长度与链接规则通过', '禁词检查通过', '近期内容去重通过', '口语风格与防御性表达检查通过', 'AI 内容复核通过'];
-      run.status = trial || plan.runMode === 'draft' ? 'draft' : 'ready'; run.reason = trial ? '试运行完成，未加入发布队列。' : plan.runMode === 'draft' ? '已按计划生成草稿。' : null;
+      run.status = execution !== 'scheduled' || plan.runMode !== 'publish' ? 'draft' : 'ready'; run.reason = trial ? '试运行完成，未加入发布队列。' : execution === 'preview' || plan.runMode === 'review' ? '预览已生成，确认后进入待发送。' : plan.runMode === 'draft' ? '已按计划生成草稿。' : null;
       break;
     }
     if (run.status === 'researching') { run.status = 'skipped'; run.reason = `重写后仍未通过检查：${feedback.join(' ')}`.slice(0, 700); }
     run.updatedAt = this.now().toISOString();
     return this.options.cache.withLock(this.planLock(plan.id), async () => {
       const latestPlan = await this.getPlan(plan.id);
-      if (!latestPlan || latestPlan.archived || latestPlan.revision !== plan.revision || (!trial && !latestPlan.enabled)) { run.status = 'skipped'; run.reason = '计划已暂停或修改，生成结果未发布。'; }
+      if (!latestPlan || latestPlan.archived || latestPlan.revision !== plan.revision || (execution === 'scheduled' && !latestPlan.enabled)) { run.status = 'skipped'; run.reason = '计划已暂停或修改，生成结果未发布。'; }
       if (!trial && run.status === 'draft') {
         const used = (await this.listRuns({ planId: run.planId, day: run.day, statuses: consumedStatuses, limit: 1000 })).filter(row => row.id !== run.id);
         if (used.length >= plan.dailyCount) { run.status = 'skipped'; run.reason = '当日篇数已完成，本次跳过。'; }
@@ -368,7 +460,7 @@ export class AutomationService {
       if (run.status === 'pending' && Date.parse(run.scheduledAt) - generationLead <= this.now().getTime()) {
         run.status = 'researching'; run.updatedAt = this.now().toISOString();
         if (!await this.options.store.updateRun(run, 'pending')) return;
-        try { if (plan.runMode === 'publish') await this.options.ensurePublisherReady?.(); await this.options.engine.ensureReady(); run = await this.prepare(run, plan, false); }
+        try { if (plan.runMode === 'publish') await this.options.ensurePublisherReady?.(); await this.options.engine.ensureReady(plan); run = await this.prepare(run, plan, 'scheduled'); }
         catch (error) { run.status = 'failed'; run.reason = reasonFor(error); run.updatedAt = this.now().toISOString(); await this.options.store.updateRun(run, 'researching'); return; }
       }
       if (run.status === 'ready' && Date.parse(run.scheduledAt) <= this.now().getTime()) await this.publishReady(run);
@@ -376,6 +468,13 @@ export class AutomationService {
   }
   async tick(): Promise<void> {
     await this.options.refreshConfiguration?.();
+    if (this.options.scheduler) for (const candidate of await this.listRuns({ statuses: ['draft', 'skipped'], limit: 1000 })) {
+      if (candidate.day.startsWith('trial:')) continue;
+      await this.options.cache.withLock(`auto-run:${this.options.mode}:${candidate.id}`, async () => {
+        const run = await this.requireRun(candidate.id), scheduled = await this.options.scheduler!.getByKey(this.approvalKey(run));
+        if (scheduled && run.status !== 'queued') await this.rememberScheduled(run, scheduled);
+      });
+    }
     for (const run of await this.listRuns({ statuses: ['publishing'], limit: 1000 })) await this.processRun(run.id);
     for (const plan of await this.listPlans()) {
       if (!plan.enabled || plan.archived) continue;

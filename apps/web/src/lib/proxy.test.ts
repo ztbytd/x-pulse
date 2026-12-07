@@ -12,6 +12,7 @@ describe('same-origin API proxy', () => {
     for (const [method, path] of [
       ['GET', 'v1/automation/plans'], ['POST', 'v1/automation/plans'], ['PUT', 'v1/automation/plans/plan-id'],
       ['POST', 'v1/automation/plans/plan-id/trial'], ['POST', 'v1/automation/plans/plan-id/preview-day'],
+      ['POST', 'v1/automation/plans/plan-id/generate-day'], ['POST', 'v1/automation/runs/run-id/approve'],
       ['GET', 'v1/automation/runs'], ['PATCH', 'v1/automation/runs/run-id'], ['POST', 'v1/automation/runs/run-id/skip'],
       ['GET', 'v1/settings/ai'], ['PUT', 'v1/settings/ai'], ['GET', 'v1/settings/ai/models'], ['POST', 'v1/settings/ai/test'],
       ['GET', 'v1/settings/search'], ['PUT', 'v1/settings/search'], ['DELETE', 'v1/settings/search/deepseek'], ['POST', 'v1/settings/search/test'],

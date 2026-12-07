@@ -38,6 +38,10 @@ export class SchedulerService {
   }
   attachQueue(queue: ScheduleQueue): void { this.queue = queue; }
   async list(): Promise<ScheduledPost[]> { return this.options.store.list(this.mode); }
+  async getByKey(key: string): Promise<ScheduledPost | null> {
+    const row = await this.options.store.getByKey(key);
+    return row?.mode === this.mode ? row : null;
+  }
 
   async schedule(input: ScheduleInput): Promise<{ scheduled: ScheduledPost; queued: boolean }> {
     if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(input.idempotencyKey)) throw new DomainError('INVALID_IDEMPOTENCY_KEY', 422, 'Invalid schedule idempotency key');
@@ -64,6 +68,7 @@ export class SchedulerService {
           idempotencyKey: input.idempotencyKey, requestHash, scheduledAt: scheduledAt.toISOString(),
           status: 'scheduled', attempts: 0, nextAttemptAt: null, publishedTaskId: null, error: null,
           createdAt: now, updatedAt: now,
+          ...(input.sourcePosts?.length ? { sourcePosts: structuredClone(input.sourcePosts.slice(0, 8)) } : {}),
         };
         const stored = await this.options.store.create(row);
         if (stored.requestHash !== requestHash) throw new DomainError('IDEMPOTENCY_CONFLICT', 409, 'This scheduling key belongs to a different request');

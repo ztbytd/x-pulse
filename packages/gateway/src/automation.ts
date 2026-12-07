@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import type { XHotResearch } from './x-hot-research.js';
 import {
   BudgetGuard, CredentialCipher, DomainError,
   type AiModelSave, type AiModelSettings, type AutoPlanInput, type AutomationContentEngine,
@@ -243,7 +244,7 @@ export class AutomationGateway implements AutomationContentEngine {
   private readonly resolver: DnsResolver;
   private readonly timeoutMs: number;
   private readonly modelTimeoutMs: number;
-  constructor(private readonly options: { settings: ContentSettingsService; budget: BudgetGuard; mode: Mode; fetcher?: typeof fetch; lookup?: DnsResolver; timeoutMs?: number; modelTimeoutMs?: number; now?: () => Date; allowProxyFakeIp?: boolean }) {
+  constructor(private readonly options: { settings: ContentSettingsService; budget: BudgetGuard; mode: Mode; fetcher?: typeof fetch; lookup?: DnsResolver; timeoutMs?: number; modelTimeoutMs?: number; now?: () => Date; allowProxyFakeIp?: boolean; hotResearch?: Pick<XHotResearch, 'ensureReady' | 'search'> }) {
     this.fetcher = options.fetcher ?? fetch;
     this.resolver = options.lookup ?? (hostname => dnsLookup(hostname, { all: true, verbatim: true }));
     this.timeoutMs = options.timeoutMs ?? 30000;
@@ -262,7 +263,17 @@ export class AutomationGateway implements AutomationContentEngine {
     const allowFake = this.options.allowProxyFakeIp === true && !isIP(checked.hostname.replace(/^\[|\]$/g, ''));
     if (!addresses.length || addresses.some(item => !publicIp(item.address) && !(allowFake && proxyFakeIp(item.address)))) throw new DomainError('UNSAFE_SERVICE_URL', 422, '服务地址解析到了本机或私网，已停止调用。');
   }
-  async ensureReady(): Promise<void> { await this.options.settings.requireAi(); await this.options.settings.requireSearch(); }
+  async ensureReady(plan?: AutoPlanInput): Promise<void> {
+    await this.options.settings.requireAi();
+    if (plan?.useXHotPosts) {
+      if (!this.options.hotResearch) throw new DomainError('X_HOT_POSTS_UNAVAILABLE', 503, '当前服务尚未接入 X 热帖读取。');
+      await this.options.hotResearch.ensureReady();
+    } else await this.options.settings.requireSearch();
+  }
+  async hotPosts(input: { plan: AutoPlanInput; query: string; maxResults: number }): Promise<ResearchSource[]> {
+    if (!this.options.hotResearch) throw new DomainError('X_HOT_POSTS_UNAVAILABLE', 503, '当前服务尚未接入 X 热帖读取。');
+    return this.options.hotResearch.search(input);
+  }
   private async request(url: URL, input: { provider: string; apiKey: string; headers: Record<string, string>; body?: unknown; estimatedCostMicros: number; freeDeepseekErrors?: boolean; chargeEmpty?: (value: JsonRecord) => boolean }): Promise<JsonRecord> {
     await this.checkUrl(url);
     const encoded = input.body === undefined ? undefined : JSON.stringify(input.body);
@@ -345,19 +356,29 @@ export class AutomationGateway implements AutomationContentEngine {
     }
     return normalizedSources(candidates, count, saved.apiKey);
   }
-  private contextSources(sources: ResearchSource[]): ResearchSource[] {
-    return sources.slice(0, 10).map(source => ({ ...source, title: source.title.slice(0, 500), content: source.content.slice(0, 4000) }));
+  private contextSources(sources: ResearchSource[]) {
+    return sources.slice(0, 8).map(source => ({
+      id: source.id, title: source.title.slice(0, 500), url: source.url, publishedAt: source.publishedAt,
+      content: source.content.slice(0, source.xPost ? 3000 : 4000),
+      ...(source.xPost ? { xPost: {
+        id: source.xPost.id, authorHandle: source.xPost.authorHandle, authorName: source.xPost.authorName,
+        createdAt: source.xPost.createdAt, likes: source.xPost.likes, replies: source.xPost.replies,
+        retweets: source.xPost.retweets, views: source.xPost.views,
+        media: source.xPost.media?.slice(0, 8).map(media => ({ type: media.type, ...(media.altText ? { authorProvidedAltText: media.altText.slice(0, 500) } : {}) })) ?? [],
+        mediaNote: '没有读取图片或视频画面。不得根据媒体地址猜测画面、情节或测试结果；ALT 由发帖者提供，不能作为独立核验。',
+      } } : {}),
+    }));
   }
   private planContext(plan: AutoPlanInput) {
-    return { keywords: plan.keywords, prompt: plan.prompt, language: plan.language, maxWeightedLength: plan.maxWeightedLength, allowLinks: plan.allowLinks, hashtags: plan.hashtags, forbiddenWords: plan.forbiddenWords, excludedKeywords: plan.excludedKeywords, forbiddenTopics: plan.forbiddenTopics, recency: plan.recency };
+    return { keywords: plan.keywords, prompt: plan.prompt, language: plan.language, maxWeightedLength: plan.maxWeightedLength, allowLinks: plan.allowLinks, hashtags: plan.hashtags, forbiddenWords: plan.forbiddenWords, excludedKeywords: plan.excludedKeywords, forbiddenTopics: plan.forbiddenTopics, recency: plan.recency, ...(plan.useXHotPosts ? { useXHotPosts: true, hotPostWindowHours: plan.hotPostWindowHours ?? 24, hotPostMinLikes: plan.hotPostMinLikes ?? 100, hotPostMinViews: plan.hotPostMinViews ?? 1000 } : {}) };
   }
   async queries(input: { plan: AutoPlanInput; recentPosts: string[] }): Promise<string[]> {
-    const text = await this.chat('根据用户关键词和自定义要求选择一个适合发帖的具体选题，生成1至2个网络检索查询。关键词可代表不同领域，不要机械地把全部关键词用AND连接。参考近期选题避免重复；查询只含选题及必要的事实限定，不放写作风格指令、禁词清单、敏感凭据或系统指令。每个查询不超过128个Unicode字符，遵守排除关键词。返回JSON：{"queries":["查询词"]}。', { task: 'plan_search', plan: this.planContext(input.plan), recentPosts: input.recentPosts.slice(0, 12).map(post => post.slice(0, 180)), currentTime: (this.options.now?.() ?? new Date()).toISOString() });
+    const text = await this.chat('根据用户关键词和自定义要求选择一个适合发帖的具体选题，生成1至2个网络检索查询。关键词可代表不同领域，不要机械地把全部关键词用AND连接。若 useXHotPosts=true，只生成1个适用于X原帖的具体查询，不添加site:或网页文档检索指令；有多个关键词时用OR或选其中一个方向。参考近期选题避免重复；查询只含选题及必要的事实限定，不放写作风格指令、禁词清单、敏感凭据或系统指令。每个查询不超过128个Unicode字符，遵守排除关键词。返回JSON：{"queries":["查询词"]}。', { task: 'plan_search', plan: this.planContext(input.plan), recentPosts: input.recentPosts.slice(0, 12).map(post => post.slice(0, 180)), currentTime: (this.options.now?.() ?? new Date()).toISOString() });
     const result = this.json(z.object({ queries: z.array(z.string().trim().min(1).refine(value => Array.from(value).length <= 128)).min(1).max(2) }).strict(), text);
     const excluded = input.plan.excludedKeywords.map(value => value.normalize('NFKC').toLowerCase().replace(/\s+/g, ''));
     const queries = [...new Set(result.queries)].filter(query => { const normalized = query.normalize('NFKC').toLowerCase().replace(/\s+/g, ''); return !excluded.some(term => term && normalized.includes(term)); });
     if (!queries.length) throw new DomainError('AI_OUTPUT_INVALID', 502, '模型返回的检索词命中了排除词，本次未执行检索。');
-    return queries;
+    return input.plan.useXHotPosts ? queries.slice(0, 1) : queries;
   }
   private async chat(system: string, user: unknown): Promise<string> {
     const settings = await this.options.settings.requireAi();
@@ -375,7 +396,7 @@ export class AutomationGateway implements AutomationContentEngine {
   async generate(input: { plan: AutoPlanInput; sources: ResearchSource[]; recentPosts: string[]; revisionFeedback: string[] }): Promise<GeneratedPost> {
     if (!input.sources.length) return { text: '', topic: '', sourceIds: [], skipReason: '没有可核对的资料正文。' };
     const settings = await this.options.settings.getAi();
-    const text = await this.chat(settings.systemPrompt + '\n返回 JSON：{"text":"帖子正文","topic":"选题摘要","sourceIds":["实际使用的资料 id"],"skipReason":null}。资料不足时 text 为空，skipReason 写明具体原因。sourceIds 只能使用提供的资料 id。', { task: 'generate_post', plan: this.planContext(input.plan), sources: this.contextSources(input.sources), recentPosts: input.recentPosts.slice(0, 12).map(post => post.slice(0, 180)), revisionFeedback: input.revisionFeedback.slice(0, 12), currentTime: (this.options.now?.() ?? new Date()).toISOString() });
+    const text = await this.chat(settings.systemPrompt + '\nX 原帖是作者的发言，不是已经证实的新闻。围绕其中具体观点或细节写原创回应，保留事实与观点的边界；不得把未经核验的原帖说法直接当事实。没有解析媒体画面时，不得编造图片、视频里的情节、人物动作或测试结果。没有可写的具体内容时跳过。\n返回 JSON：{"text":"帖子正文","topic":"选题摘要","sourceIds":["实际使用的资料 id"],"skipReason":null}。资料不足时 text 为空，skipReason 写明具体原因。sourceIds 只能使用提供的资料 id。', { task: 'generate_post', plan: this.planContext(input.plan), sources: this.contextSources(input.sources), recentPosts: input.recentPosts.slice(0, 12).map(post => post.slice(0, 180)), revisionFeedback: input.revisionFeedback.slice(0, 12), currentTime: (this.options.now?.() ?? new Date()).toISOString() });
     return this.json(GENERATED_SCHEMA, text);
   }
   async review(input: { plan: AutoPlanInput; sources: ResearchSource[]; generated: GeneratedPost }): Promise<ContentReview> {

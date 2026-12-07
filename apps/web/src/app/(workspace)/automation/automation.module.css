@@ -50,6 +50,9 @@
 .reschedule .field { flex: 1; min-width: 200px; }
 .preview { padding: 14px; }
 .previewText { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.75; margin: 10px 0 12px; }
+.candidateEditor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 10px 0 12px; }
+.candidateEditor textarea { font-size: 13px; line-height: 1.75; }
+.queued { background: #eef8f4; color: #2d8b70; }
 .previewHeading { font-size: 13px; color: #53627d; margin: 13px 0 7px; }
 .sourceList { display: grid; gap: 7px; }
 .source { padding: 8px 10px; border: 1px solid #edf0f5; border-radius: 6px; min-width: 0; }

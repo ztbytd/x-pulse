@@ -8,9 +8,12 @@ import { api, post, errorMessage } from '../../../lib/api';
 import type { AiModelSettings, AutoPlan, AutoPlanInput, AutoRun, ResearchSettings } from '../../../lib/automation-types';
 import { safeHttpUrl } from '../../../lib/format';
 import { ErrorNotice, Loading, PageHeading } from '../../../components/ui';
+import { SourcePostPreview } from '../../../components/source-post-preview';
+import type { ScheduledPost, Settings } from '../../../lib/types';
 import styles from './automation.module.css';
 
-const statusNames: Record<string, string> = { pending: '待准备', researching: '正在取材', ready: '待发布', publishing: '正在发布', published: '已发布', draft: '草稿', skipped: '已跳过', failed: '未完成', uncertain: '待核对' };
+const statusNames: Record<string, string> = { pending: '待准备', researching: '正在取材', ready: '待发布', publishing: '正在发布', published: '已发布', draft: '待确认', queued: '已加入待发送', skipped: '已跳过', failed: '未完成', uncertain: '待核对' };
+const modeNames = { review: '确认后排期', publish: '自动发布', draft: '仅生成草稿' };
 const scheduleNames = { fixed: '指定时刻', interval: '固定间隔', random: '时段内随机' };
 type TextFields = { keywordsText: string; fixedTimesText: string; hashtagsText: string; forbiddenWordsText: string; excludedKeywordsText: string; forbiddenTopicsText: string };
 type PlanForm = AutoPlanInput & TextFields;
@@ -24,8 +27,8 @@ function planInput(plan: AutoPlan): AutoPlanInput {
   return input;
 }
 function formFor(input?: AutoPlanInput): PlanForm {
-  const value: AutoPlanInput = input ?? { name: '', keywords: [], prompt: '围绕关键词检索近期资料，用自然、口语化的中文分享有依据的观察。直接写事实、观点和理由，不写防御性描述、自我辩护或套话。', enabled: false, dailyCount: 3, timezone: 'Asia/Shanghai', startDate: localDay(), endDate: null, scheduleMode: 'random', fixedTimes: ['10:00', '15:00', '20:00'], windowStart: '10:00', windowEnd: '22:00', intervalMinutes: 180, minIntervalMinutes: 180, language: 'zh-CN', maxWeightedLength: 280, allowLinks: false, hashtags: [], forbiddenWords: [], excludedKeywords: [], forbiddenTopics: [], runMode: 'publish', recency: 'day' };
-  return { ...value, keywordsText: value.keywords.join('\n'), fixedTimesText: value.fixedTimes.join(', '), hashtagsText: value.hashtags.join(' '), forbiddenWordsText: value.forbiddenWords.join('\n'), excludedKeywordsText: value.excludedKeywords.join('\n'), forbiddenTopicsText: value.forbiddenTopics.join('\n') };
+  const value: AutoPlanInput = input ?? { name: '', keywords: [], prompt: '围绕关键词检索近期资料，用自然、口语化的中文分享有依据的观察。直接写事实、观点和理由，不写防御性描述、自我辩护或套话。', enabled: false, dailyCount: 3, timezone: 'Asia/Shanghai', startDate: localDay(), endDate: null, scheduleMode: 'random', fixedTimes: ['10:00', '15:00', '20:00'], windowStart: '10:00', windowEnd: '22:00', intervalMinutes: 180, minIntervalMinutes: 180, language: 'zh-CN', maxWeightedLength: 280, allowLinks: false, hashtags: [], forbiddenWords: [], excludedKeywords: [], forbiddenTopics: [], runMode: 'review', recency: 'day' };
+  return { ...value, runMode: input?.runMode ?? 'review', useXHotPosts: value.useXHotPosts ?? false, hotPostWindowHours: value.hotPostWindowHours ?? 24, hotPostMinLikes: value.hotPostMinLikes ?? 100, hotPostMinViews: value.hotPostMinViews ?? 1000, keywordsText: value.keywords.join('\n'), fixedTimesText: value.fixedTimes.join(', '), hashtagsText: value.hashtags.join(' '), forbiddenWordsText: value.forbiddenWords.join('\n'), excludedKeywordsText: value.excludedKeywords.join('\n'), forbiddenTopicsText: value.forbiddenTopics.join('\n') };
 }
 function formInput(form: PlanForm): AutoPlanInput {
   const { keywordsText, fixedTimesText, hashtagsText, forbiddenWordsText, excludedKeywordsText, forbiddenTopicsText, ...input } = form;
@@ -60,16 +63,21 @@ export default function AutomationPage() {
   const noticeRegion = useRef<HTMLDivElement>(null);
   const [adjusting, setAdjusting] = useState<AutoRun | null>(null);
   const [newTime, setNewTime] = useState('');
+  const [candidateContent, setCandidateContent] = useState('');
+  const [candidateTime, setCandidateTime] = useState('');
   const plans = useQuery({ queryKey: ['automation', 'plans'], queryFn: () => api<{ plans: AutoPlan[] }>('/automation/plans'), refetchInterval: 15000 });
   const visiblePlans = plans.data?.plans.filter(plan => !plan.archived) ?? [];
   const selected = visiblePlans.find(plan => plan.id === selectedId) ?? visiblePlans[0];
   const runs = useQuery({ queryKey: ['automation', 'runs', selected?.id, day], queryFn: () => api<{ runs: AutoRun[] }>('/automation/runs?' + new URLSearchParams({ planId: selected!.id, day })), enabled: Boolean(selected), refetchInterval: 15000 });
   const readiness = useQuery({ queryKey: ['automation', 'readiness'], queryFn: async () => {
-    const [ai, search] = await Promise.all([api<{ settings: AiModelSettings }>('/settings/ai'), api<{ settings: ResearchSettings }>('/settings/search')]);
-    return ai.settings.configured && search.settings.providers[search.settings.provider].configured;
+    const [ai, search, settings] = await Promise.all([api<{ settings: AiModelSettings }>('/settings/ai'), api<{ settings: ResearchSettings }>('/settings/search'), api<Settings>('/settings')]);
+    return { ai: ai.settings.configured, web: search.settings.providers[search.settings.provider].configured, x: settings.credentialsConfigured.twitterapi_io };
   } });
+  const readyFor = (plan?: Pick<AutoPlanInput, 'useXHotPosts'>) => Boolean(readiness.data?.ai && (plan?.useXHotPosts ? readiness.data.x : readiness.data?.web));
   const currentRuns = runs.data?.runs ?? [];
   const currentPreview = preview ? currentRuns.find(run => run.id === preview.id) ?? preview : currentRuns.find(run => Boolean(run.content)) ?? null;
+  const canApprove = Boolean(currentPreview && !trialPreview && !currentPreview.id.startsWith('trial:') && currentPreview.status === 'draft' && currentPreview.content);
+  useEffect(() => { setCandidateContent(currentPreview?.content ?? ''); setCandidateTime(currentPreview ? browserDateTime(currentPreview.scheduledAt) : ''); }, [currentPreview?.id, currentPreview?.updatedAt]);
   useEffect(() => { if (selected) setDay(localDay(selected.timezone)); }, [selected?.id]);
   useEffect(() => { setPreview(null); setTrialPreview(false); setAdjusting(null); }, [selected?.id, day]);
   useEffect(() => {
@@ -85,9 +93,17 @@ export default function AutomationPage() {
   const save = useMutation({ mutationFn: (input: AutoPlanInput) => editing === 'new' ? post<{ plan: AutoPlan }>('/automation/plans', input) : api<{ plan: AutoPlan }>('/automation/plans/' + editing, { method: 'PUT', body: JSON.stringify(input) }), onSuccess: async result => {
     setSelectedId(result.plan.id); setDay(localDay(result.plan.timezone)); setEditing(null); await changed(); setNotice({ error: false, message: result.plan.enabled ? '计划已保存并启用。' : '计划已保存，当前暂停。' });
   }, onError: fail });
-  const toggle = useMutation({ mutationFn: (plan: AutoPlan) => api<{ plan: AutoPlan }>('/automation/plans/' + plan.id, { method: 'PUT', body: JSON.stringify({ ...planInput(plan), enabled: !plan.enabled }) }), onSuccess: async result => { await changed(); setNotice({ error: false, message: result.plan.enabled ? '计划已启用。' : '计划已暂停，尚未执行的任务停止发送。' }); }, onError: fail });
+  const toggle = useMutation({ mutationFn: (plan: AutoPlan) => api<{ plan: AutoPlan }>('/automation/plans/' + plan.id, { method: 'PUT', body: JSON.stringify({ ...planInput(plan), enabled: !plan.enabled }) }), onSuccess: async result => { await changed(); setNotice({ error: false, message: result.plan.enabled ? '计划已启用。' : '计划已暂停。已确认的待发送排期可在发帖工作台管理。' }); }, onError: fail });
   const archive = useMutation({ mutationFn: (id: string) => api('/automation/plans/' + id, { method: 'DELETE' }), onSuccess: async () => { setPreview(null); await changed(); setNotice({ error: false, message: '计划已归档，已发布帖子可在发帖工作台的发布记录中查看。' }); }, onError: fail });
   const createDay = useMutation({ mutationFn: () => post<{ runs: AutoRun[] }>('/automation/plans/' + selected!.id + '/preview-day', { day }), onSuccess: async () => { await changed(); setNotice({ error: false, message: '当日排期已生成，刷新页面会保留这些时间。' }); }, onError: fail });
+  const generateDay = useMutation({ mutationFn: () => post<{ runs: AutoRun[] }>('/automation/plans/' + selected!.id + '/generate-day', { day }), onSuccess: async result => {
+    const candidate = result.runs.find(run => run.status === 'draft' && run.content);
+    if (candidate) reveal(candidate);
+    await changed(); setNotice({ error: false, message: candidate ? '候选稿已保存。查看正文与来源，确认后加入待发送。' : '本次没有生成候选稿，请查看任务状态与检查结果。' });
+  }, onError: fail });
+  const approve = useMutation({ mutationFn: () => post<{ run: AutoRun; scheduled: ScheduledPost; queued: boolean }>('/automation/runs/' + currentPreview!.id + '/approve', { content: candidateContent, scheduledAt: new Date(candidateTime).toISOString() }), onSuccess: async result => {
+    setPreview(result.run); setTrialPreview(false); await changed(); await client.invalidateQueries({ queryKey: ['scheduled'] }); setNotice({ error: false, message: '已确认并加入发帖工作台的待发送队列。' });
+  }, onError: fail });
   const trial = useMutation({ mutationFn: (id: string) => post<{ run: AutoRun }>('/automation/plans/' + id + '/trial', {}), onSuccess: async result => {
     reveal(result.run, true); await changed();
     if (result.run.status === 'draft') setNotice({ error: false, message: '试运行已生成草稿，未发布。' });
@@ -96,7 +112,7 @@ export default function AutomationPage() {
   }, onError: fail });
   const skip = useMutation({ mutationFn: (id: string) => post<{ run: AutoRun }>('/automation/runs/' + id + '/skip', {}), onSuccess: async result => { setPreview(result.run); setTrialPreview(false); await changed(); }, onError: fail });
   const reschedule = useMutation({ mutationFn: () => api<{ run: AutoRun }>('/automation/runs/' + adjusting!.id, { method: 'PATCH', body: JSON.stringify({ scheduledAt: new Date(newTime).toISOString() }) }), onSuccess: async result => { setAdjusting(null); setPreview(result.run); setTrialPreview(false); await changed(); setNotice({ error: false, message: '本次发布时间已调整。' }); }, onError: fail });
-  const busy = save.isPending || toggle.isPending || archive.isPending || createDay.isPending || trial.isPending || skip.isPending || reschedule.isPending;
+  const busy = save.isPending || toggle.isPending || archive.isPending || createDay.isPending || generateDay.isPending || approve.isPending || trial.isPending || skip.isPending || reschedule.isPending;
   function select(plan: AutoPlan) { setSelectedId(plan.id); setDay(localDay(plan.timezone)); }
   function edit(plan?: AutoPlan) { setForm(formFor(plan ? planInput(plan) : undefined)); setEditing(plan?.id ?? 'new'); setNotice(null); }
   function enable(plan: AutoPlan) {
@@ -119,7 +135,7 @@ export default function AutomationPage() {
   return <>
     <div className={styles.pageHeader}><PageHeading title="自动发帖" action={<button className="button button-primary" type="button" onClick={() => edit()} disabled={busy}><Plus size={14}/>新建计划</button>}/></div>
     {notice && <div ref={noticeRegion} tabIndex={-1} className={'notice ' + (notice.error ? 'notice-error' : 'notice-info') + ' ' + styles.notice} role="status"><Info size={15}/><span>{notice.message}</span></div>}
-    {readiness.data === false && <div className={'notice notice-info ' + styles.notice}><Info size={15}/><span>先在<Link href="/settings">系统设置</Link>保存 AI 模型与检索服务，即可试运行和启用计划。</span></div>}
+    {readiness.data && !readyFor(editing ? form : selected) && <div className={'notice notice-info ' + styles.notice}><Info size={15}/><span>先在<Link href="/settings">系统设置</Link>保存 AI 模型与{(editing ? form : selected)?.useXHotPosts ? 'X 读取 API Key' : '检索服务'}，即可生成内容和启用计划。</span></div>}
     {readiness.error && <ErrorNotice message={errorMessage(readiness.error)} retry={() => void readiness.refetch()}/>}
     {editing && <section className={'panel ' + styles.formPanel} aria-labelledby="plan-editor-title">
       <div className={styles.heading}><h2 id="plan-editor-title">{editing === 'new' ? '新建计划' : '编辑计划'}</h2><button className="text-button" type="button" onClick={() => setEditing(null)} disabled={save.isPending}>取消编辑</button></div>
@@ -128,7 +144,7 @@ export default function AutomationPage() {
           <div className={styles.formGrid}>
             <Field label="计划名称" wide><input value={form.name} onChange={event => update('name', event.target.value)} maxLength={80} required/></Field>
             <Field label="每天篇数"><input type="number" min={1} max={20} value={form.dailyCount} onChange={event => update('dailyCount', Number(event.target.value))} required/></Field>
-            <Field label="执行方式"><select value={form.runMode} onChange={event => update('runMode', event.target.value as AutoPlanInput['runMode'])}><option value="publish">自动发布</option><option value="draft">仅生成草稿</option></select></Field>
+            <Field label="执行方式"><select value={form.runMode} onChange={event => update('runMode', event.target.value as AutoPlanInput['runMode'])}><option value="review">确认后排期</option><option value="publish">自动发布</option><option value="draft">仅生成草稿</option></select></Field>
             <Field label="时间安排"><select aria-label="时间安排" value={form.scheduleMode} onChange={event => update('scheduleMode', event.target.value as AutoPlanInput['scheduleMode'])}><option value="fixed">指定时刻</option><option value="interval">固定间隔</option><option value="random">时段内随机</option></select></Field>
             <Field label="时区"><input value={form.timezone} onChange={event => update('timezone', event.target.value)} list="automation-timezones" required/><datalist id="automation-timezones">{['Asia/Shanghai', 'UTC', 'Asia/Tokyo', 'America/New_York', 'Europe/London'].map(zone => <option key={zone} value={zone}/>)}</datalist></Field>
             <Field label="生效日期"><input type="date" value={form.startDate} onChange={event => update('startDate', event.target.value)} required/></Field>
@@ -141,6 +157,12 @@ export default function AutomationPage() {
             <Field label="最短间隔（分钟）"><input type="number" min={1} max={1440} value={form.minIntervalMinutes} onChange={event => update('minIntervalMinutes', Number(event.target.value))} required/></Field>
             <Field label="关键词" full><textarea aria-label="关键词" rows={2} value={form.keywordsText} onChange={event => update('keywordsText', event.target.value)} placeholder="每行一个关键词，或用逗号分隔"/><small>内容方向由关键词与提示词决定。</small></Field>
             <Field label="内容提示词" full><textarea aria-label="内容提示词" rows={4} value={form.prompt} onChange={event => update('prompt', event.target.value)} maxLength={6000}/><small>写清你关注的角度、表达习惯和不希望出现的内容。</small></Field>
+            <div className={styles.inline + ' ' + styles.full}><label><input type="checkbox" checked={form.useXHotPosts ?? false} onChange={event => update('useXHotPosts', event.target.checked)}/>筛选 X 热帖生成</label><span className={styles.hint}>根据关键词筛选热帖作为取材来源。</span></div>
+            {form.useXHotPosts && <>
+              <Field label="热帖时间范围"><select value={form.hotPostWindowHours} onChange={event => update('hotPostWindowHours', Number(event.target.value) as 24 | 168)}><option value={24}>近 24 小时</option><option value={168}>近 7 天</option></select></Field>
+              <Field label="最低点赞"><input type="number" min={0} max={1000000000} value={form.hotPostMinLikes} onChange={event => update('hotPostMinLikes', Number(event.target.value))}/></Field>
+              <Field label="最低浏览"><input type="number" min={0} max={1000000000} value={form.hotPostMinViews} onChange={event => update('hotPostMinViews', Number(event.target.value))}/></Field>
+            </>}
           </div>
           <details className={styles.advanced}>
             <summary>内容与过滤规则</summary>
@@ -156,7 +178,7 @@ export default function AutomationPage() {
             </div>
           </details>
           <div className={styles.formActions}>
-            <div className={styles.inline}><label><input type="checkbox" checked={form.enabled} onChange={event => update('enabled', event.target.checked)}/>保存后启用</label><span className={styles.hint}>{form.runMode === 'publish' ? '启用后按计划自动发布到已授权账号。' : '启用后按计划生成草稿，保留在执行记录中。'}</span></div>
+            <div className={styles.inline}><label><input type="checkbox" checked={form.enabled} onChange={event => update('enabled', event.target.checked)}/>保存后启用</label><span className={styles.hint}>{form.runMode === 'publish' ? '启用后按计划自动发布到已授权账号。' : form.runMode === 'review' ? '先生成候选稿，逐条确认后加入待发送。' : '启用后按计划生成草稿，保留在执行记录中。'}</span></div>
             <button className="button button-primary" type="submit"><Save size={14}/>{save.isPending ? '正在保存…' : '保存计划'}</button>
           </div>
         </fieldset>
@@ -167,10 +189,10 @@ export default function AutomationPage() {
         <div className={styles.heading}><h2 id="auto-plans-title"><CalendarClock size={15}/>发帖计划</h2><span className={styles.count}>{visiblePlans.length} 个</span></div>
         {visiblePlans.length ? <div className={styles.plans}>{visiblePlans.map(plan => <article key={plan.id} className={styles.plan + (selected?.id === plan.id ? ' ' + styles.selected : '')}>
           <div className={styles.planTitle}><button type="button" onClick={() => select(plan)} disabled={busy} aria-pressed={selected?.id === plan.id}>{plan.name}</button><span className={styles.badge + (plan.enabled ? ' ' + styles.enabled : '')}>{plan.enabled ? '已启用' : '已暂停'}</span></div>
-          <p className={styles.planInfo}>{plan.dailyCount} 篇 / 天 · {scheduleNames[plan.scheduleMode]} · {plan.runMode === 'draft' ? '仅生成草稿' : '自动发布'}<br/>{plan.timezone} · {plan.keywords.join('、') || '按提示词选题'}</p>
+          <p className={styles.planInfo}>{plan.dailyCount} 篇 / 天 · {scheduleNames[plan.scheduleMode]} · {modeNames[plan.runMode]}{plan.useXHotPosts ? ' · X 热帖' : ''}<br/>{plan.timezone} · {plan.keywords.join('、') || '按提示词选题'}</p>
           <div className={styles.actions}>
             <button className="button button-secondary button-small" type="button" onClick={() => edit(plan)} disabled={busy} aria-label={'编辑计划 ' + plan.name}>编辑</button>
-            <button className="button button-secondary button-small" type="button" onClick={() => enable(plan)} disabled={busy || (!plan.enabled && readiness.data !== true)} aria-label={(plan.enabled ? '暂停计划 ' : '启用计划 ') + plan.name}>{plan.enabled ? <Pause size={13}/> : <Play size={13}/>} {plan.enabled ? '暂停' : '启用'}</button>
+            <button className="button button-secondary button-small" type="button" onClick={() => enable(plan)} disabled={busy || (!plan.enabled && !readyFor(plan))} aria-label={(plan.enabled ? '暂停计划 ' : '启用计划 ') + plan.name}>{plan.enabled ? <Pause size={13}/> : <Play size={13}/>} {plan.enabled ? '暂停' : '启用'}</button>
             <button className="text-button" type="button" disabled={busy} onClick={() => { if (window.confirm('归档此计划并停止后续执行？已发布帖子可在发帖工作台的发布记录中查看。')) archive.mutate(plan.id); }} aria-label={'归档计划 ' + plan.name}>归档</button>
           </div>
         </article>)}</div> : <p className={styles.empty}>还没有计划。点击“新建计划”设置关键词和发布时间。</p>}
@@ -183,7 +205,8 @@ export default function AutomationPage() {
           </div></div>
           {selected && <div className={styles.heading}><span className={styles.hint}>时间按 {selected.timezone} 显示</span><div className={styles.actions}>
             <button className="button button-secondary button-small" type="button" disabled={busy} onClick={() => createDay.mutate()}>生成当日排期</button>
-            <button className="button button-primary button-small" type="button" disabled={busy || readiness.data !== true} onClick={() => { if (window.confirm('试运行会调用检索和 AI 模型，并计入现有总预算；结果仅预览，不会发布。继续？')) trial.mutate(selected.id); }}><Sparkles size={13}/>{trial.isPending ? '正在试运行…' : '试运行'}</button>
+            <button className="button button-primary button-small" type="button" disabled={busy || !readyFor(selected)} onClick={() => generateDay.mutate()}><Sparkles size={13}/>{generateDay.isPending ? '正在生成…' : '生成候选稿'}</button>
+            <button className="button button-secondary button-small" type="button" disabled={busy || !readyFor(selected)} onClick={() => { if (window.confirm('试运行会调用检索和 AI 模型，并计入现有总预算；结果仅预览，不会发布。继续？')) trial.mutate(selected.id); }}>{trial.isPending ? '正在试运行…' : '试运行'}</button>
           </div></div>}
           {!selected ? <p className={styles.empty}>选择或新建一个发帖计划。</p> : runs.isPending ? <Loading label="正在读取排期…"/> : runs.error ? <div className={styles.preview}><ErrorNotice message={errorMessage(runs.error)} retry={() => void runs.refetch()}/></div> : currentRuns.length ? <div className={styles.queue}>{currentRuns.map(run => <article className={styles.run} key={run.id}>
             <div className={styles.runCopy}><div className={styles.runMeta}><span className={styles.badge + ' ' + (styles[run.status] ?? '')}>{statusNames[run.status] ?? run.status}</span><time dateTime={run.scheduledAt}>{timeLabel(run.scheduledAt, selected.timezone)}</time></div><button className={styles.runTitle} type="button" onClick={() => reveal(run)}>{run.topic || run.content || run.reason || '到准备时间后检索并生成内容'}</button></div>
@@ -201,11 +224,26 @@ export default function AutomationPage() {
           <div className={styles.heading}><h2 id="auto-preview-title">{trialPreview ? '试运行预览' : '内容预览'}</h2>{currentPreview && <span className={styles.badge + ' ' + (styles[currentPreview.status] ?? '')}>{statusNames[currentPreview.status] ?? currentPreview.status}</span>}</div>
           {currentPreview ? <div className={styles.preview}>
             {currentPreview.topic && <strong>{currentPreview.topic}</strong>}
-            <p className={styles.previewText}>{currentPreview.content || '此任务尚未生成可发布正文。'}</p>
+            {canApprove ? <form className={styles.candidateEditor} onSubmit={event => {
+              event.preventDefault();
+              const date = new Date(candidateTime);
+              if (!candidateContent.trim()) { setNotice({ error: true, message: '请填写待发送正文。' }); return; }
+              if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) { setNotice({ error: true, message: '请选择未来的发送时间。' }); return; }
+              const parts = new Intl.DateTimeFormat('en-CA', { timeZone: selected?.timezone ?? 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+              const candidateDay = ['year', 'month', 'day'].map(type => parts.find(part => part.type === type)!.value).join('-');
+              if (candidateDay !== currentPreview.day) { setNotice({ error: true, message: '发送时间须在此计划的同一天；如需换日，请切换日期重新生成。' }); return; }
+              approve.mutate();
+            }}>
+              <Field label="待确认正文" full><textarea aria-label="待确认正文" rows={5} value={candidateContent} maxLength={10000} onChange={event => setCandidateContent(event.target.value)} disabled={busy} required/></Field>
+              <Field label={'发送时间（浏览器时区：' + Intl.DateTimeFormat().resolvedOptions().timeZone + '）'}><input aria-label="确认发送时间" type="datetime-local" min={browserDateTime(new Date().toISOString())} value={candidateTime} onChange={event => setCandidateTime(event.target.value)} disabled={busy} required/><small>可调整到 {currentPreview.day} 的未来时间，计划时区 {selected?.timezone}。</small></Field>
+              <div className={styles.actions}><button className="button button-primary button-small" type="submit" disabled={busy || !candidateContent.trim()}>{approve.isPending ? '正在加入…' : '确认加入待发送'}</button><span className={styles.hint}>{candidateContent !== currentPreview.content ? '已修改正文，确认时使用当前版本。' : '确认后按所选时间发送。'}</span></div>
+            </form> : <p className={styles.previewText}>{currentPreview.content || '此任务尚未生成可发布正文。'}</p>}
+            {currentPreview.status === 'queued' && <div className={styles.actions}><button className="button button-secondary button-small" type="button" disabled>已加入待发送</button><Link className="text-button" href="/compose?tab=scheduled">前往待发送<ExternalLink size={12}/></Link></div>}
+            {trialPreview && <p className={styles.hint}>试运行仅查看生成效果。请使用“生成候选稿”保存可确认的候选内容。</p>}
             {currentPreview.publishedTweetId && currentPreview.mode === 'live' && <a className="text-button" target="_blank" rel="noopener noreferrer" href={'https://x.com/i/status/' + encodeURIComponent(currentPreview.publishedTweetId)}><ExternalLink size={13}/> 查看原帖</a>}
-            {currentPreview.checks.length > 0 && <><h3 className={styles.previewHeading}>检查结果</h3><ul className={styles.checks}>{currentPreview.checks.map((check, index) => <li key={index}>{check}</li>)}</ul></>}
+            {currentPreview.checks.length > 0 && <><h3 className={styles.previewHeading}>生成时检查结果</h3><ul className={styles.checks}>{currentPreview.checks.map((check, index) => <li key={index}>{check}</li>)}</ul></>}
             {currentPreview.reason && <p className={styles.reason}>{currentPreview.reason}</p>}
-            {currentPreview.sources.length > 0 && <><h3 className={styles.previewHeading}>取材来源</h3><div className={styles.sourceList}>{currentPreview.sources.map(source => <div className={styles.source} key={source.id}>{safeHttpUrl(source.url) ? <a href={safeHttpUrl(source.url)!} target="_blank" rel="noopener noreferrer"><ExternalLink size={12}/>{source.title || source.url}</a> : <span>{source.title}</span>}<p>{source.publishedAt ? timeLabel(source.publishedAt, selected?.timezone ?? 'Asia/Shanghai') : '发布时间未标注'}{currentPreview.sourceIds.includes(source.id) ? ' · 正文已引用' : ''}</p><details><summary className={styles.muted}>查看资料内容</summary><p>{source.content}</p></details></div>)}</div></>}
+            {currentPreview.sources.length > 0 && <><h3 className={styles.previewHeading}>取材来源</h3>{currentPreview.sources.some(source => source.xPost) && <p className={styles.hint}>来源图片与视频供查看，发布时不会自动上传原帖媒体。</p>}<div className={styles.sourceList}>{currentPreview.sources.map(source => source.xPost ? <div key={source.id}><SourcePostPreview post={source.xPost}/>{currentPreview.sourceIds.includes(source.id) && <span className={styles.hint}>生成时引用此来源</span>}</div> : <div className={styles.source} key={source.id}>{safeHttpUrl(source.url) ? <a href={safeHttpUrl(source.url)!} target="_blank" rel="noopener noreferrer"><ExternalLink size={12}/>{source.title || source.url}</a> : <span>{source.title}</span>}<p>{source.publishedAt ? timeLabel(source.publishedAt, selected?.timezone ?? 'Asia/Shanghai') : '发布时间未标注'}{currentPreview.sourceIds.includes(source.id) ? ' · 正文已引用' : ''}</p><details><summary className={styles.muted}>查看资料内容</summary><p>{source.content}</p></details></div>)}</div></>}
           </div> : <p className={styles.empty}>选择一条任务，或试运行查看文案与来源。</p>}
         </section>
       </div>

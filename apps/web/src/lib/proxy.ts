@@ -29,10 +29,11 @@ const paths: Array<[RegExp, readonly string[]]> = [
   [/^v1\/settings\/search\/test$/, ['POST']],
   [/^v1\/automation\/plans$/, ['GET', 'POST']],
   [/^v1\/automation\/plans\/[a-zA-Z0-9-]+$/, ['PUT', 'DELETE']],
-  [/^v1\/automation\/plans\/[a-zA-Z0-9-]+\/(preview-day|trial)$/, ['POST']],
+  [/^v1\/automation\/plans\/[a-zA-Z0-9-]+\/(preview-day|trial|generate-day)$/, ['POST']],
   [/^v1\/automation\/runs$/, ['GET']],
   [/^v1\/automation\/runs\/[a-zA-Z0-9-]+$/, ['PATCH']],
   [/^v1\/automation\/runs\/[a-zA-Z0-9-]+\/skip$/, ['POST']],
+  [/^v1\/automation\/runs\/[a-zA-Z0-9-]+\/approve$/, ['POST']],
 ];
 
 function failure(status: number, code: string, message: string) {
@@ -106,7 +107,7 @@ export async function proxyRequest(request: Request, segments: string[], options
     upstream.search = new URL(request.url).search;
     const response = await (options.fetcher ?? fetch)(upstream, {
       method: request.method, headers, body: body as BodyInit | undefined,
-      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(/^v1\/automation\/plans\/[^/]+\/trial$/.test(path) ? 600_000 : path === 'v1/posts/publish' ? 120_000 : /^v1\/settings\/(ai|search)\/test$/.test(path) ? 120_000 : 30_000),
+      redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(/^v1\/automation\/plans\/[^/]+\/generate-day$/.test(path) ? 900_000 : /^v1\/automation\/plans\/[^/]+\/trial$/.test(path) ? 600_000 : path === 'v1/posts/publish' ? 120_000 : /^v1\/settings\/(ai|search)\/test$/.test(path) ? 120_000 : 30_000),
     });
     const outgoing = new Headers({ 'Cache-Control': 'no-store' });
     for (const name of ['content-type', 'content-disposition', 'x-content-type-options', 'retry-after', 'www-authenticate']) {

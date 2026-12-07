@@ -12,6 +12,7 @@ import { fingerprint, getAttempt, markAttempt, readAttempt, type Attempt } from 
 import { resolvePreviewTask, type PreviewSelection } from '../../../lib/compose-preview';
 import { Empty, ErrorNotice, Loading, PageHeading } from '../../../components/ui';
 import { MediaPicker } from '../../../components/media-picker';
+import { SourcePostPreview } from '../../../components/source-post-preview';
 import previewStyles from '../../../components/compose-preview.module.css';
 const statusLabels: Record<string, string> = { published: '已发布', publishing: '处理中', running: '正在发送', completed: '已完成', failed: '未完成', uncertain: '结果待核对', partial: '主帖已发 · 回复待核对', scheduled: '待发送', blocked: '等待恢复', cancelled: '已取消' };
 function localDateTime(date: Date) { const n = (v: number) => String(v).padStart(2, '0'); return `${date.getFullYear()}-${n(date.getMonth() + 1)}-${n(date.getDate())}T${n(date.getHours())}:${n(date.getMinutes())}`; }
@@ -24,6 +25,9 @@ function Composer() {
     } | null>(null);
     const [assets, setAssets] = useState<MediaAsset[]>([]), [missingMedia, setMissingMedia] = useState<string[]>([]), [mediaBusy, setMediaBusy] = useState(false), [strategy, setStrategy] = useState<'now' | 'schedule'>('now'), [scheduledAt, setScheduledAt] = useState('');
     const [previewSelection, setPreviewSelection] = useState<PreviewSelection>({ kind: 'auto' });
+    const [scheduledPreviewId, setScheduledPreviewId] = useState<string | null>(null);
+    const inspirationRequested = params.get('inspiration') === '1';
+    useEffect(() => { if (params.get('tab') === 'scheduled') setTab('scheduled'); }, [params]);
     const [previewVisit, setPreviewVisit] = useState(0);
     const previewPanelRef = useRef<HTMLElement>(null);
     useEffect(() => {
@@ -34,10 +38,13 @@ function Composer() {
         panel.scrollIntoView({ block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }, [previewVisit]);
     function showTaskPreview(id: string) {
+        setScheduledPreviewId(null);
         setPreviewSelection({ kind: 'task', id });
         // Every click reveals the panel, including an already selected record.
         setPreviewVisit(previous => previous + 1);
     }
+    function showScheduledPreview(id: string) { setScheduledPreviewId(id); setPreviewSelection({ kind: 'editor' }); setPreviewVisit(previous => previous + 1); }
+    function returnToEditor() { setScheduledPreviewId(null); setPreviewSelection({ kind: 'editor' }); }
     const busy = useRef(false), mediaBusyRef = useRef(false), latestFingerprint = useRef('');
     const settings = useQuery({ queryKey: ['settings'], queryFn: () => api<Settings>('/settings') });
     const session = useQuery({ queryKey: ['session'], queryFn: () => api<Session>('/auth/session') });
@@ -67,6 +74,7 @@ function Composer() {
         setAssets([]);
         setMissingMedia([]);
         setPreviewSelection({ kind: 'auto' });
+        setScheduledPreviewId(null);
         setPreviewVisit(0);
         setLoadedNamespace(null);
         async function restore() {
@@ -93,7 +101,7 @@ function Composer() {
                 setScheduledAt(saved?.scheduledAt ?? localDateTime(new Date(Date.now() + 3600000)));
                 const attempt = readAttempt(namespace!);
                 setAttemptStatus(attempt?.status);
-                if (params.get('inspiration') === '1') {
+                if (inspirationRequested) {
                     const key = `xpulse-inspiration:${namespace}`;
                     const raw = sessionStorage.getItem(key);
                     if (raw)
@@ -110,7 +118,7 @@ function Composer() {
         }
         void restore();
         return () => { active = false; };
-    }, [params, namespace]);
+    }, [inspirationRequested, namespace]);
     useEffect(() => { if (!loaded || !namespace)
         return; try {
         localStorage.setItem(`xpulse-editor:${namespace}`, JSON.stringify({ content, allowUrl, split, draftId, mediaIds: [...assets.map(asset => asset.id), ...missingMedia], strategy, scheduledAt }));
@@ -125,16 +133,18 @@ function Composer() {
         main = main.trim();
         reply = [...new Set(urls.map(url => url.url))].join('\n');
     } return { main, reply, hasUrl: urls.length > 0, mainCount: twitterText.parseTweet(main).weightedLength, replyCount: twitterText.parseTweet(reply).weightedLength }; }, [content, split]);
-    const previewTask = resolvePreviewTask(tasks.data?.tasks ?? [], previewSelection, Boolean(content.trim() || assets.length || missingMedia.length));
+    const scheduledPreview = scheduled.data?.scheduled.find(item => item.id === scheduledPreviewId);
+    const previewTask = scheduledPreview ? null : resolvePreviewTask(tasks.data?.tasks ?? [], previewSelection, Boolean(content.trim() || assets.length || missingMedia.length));
+    const previewRecord = scheduledPreview ?? previewTask;
     const historyMedia = useQuery({
-        queryKey: ['task-preview-media', namespace, previewTask?.id, ...(previewTask?.mediaIds ?? [])],
-        queryFn: () => restoreAssets(previewTask?.mediaIds ?? []),
-        enabled: Boolean(namespace && previewTask?.mediaIds?.length),
+        queryKey: ['task-preview-media', namespace, previewRecord?.id, ...(previewRecord?.mediaIds ?? [])],
+        queryFn: () => restoreAssets(previewRecord?.mediaIds ?? []),
+        enabled: Boolean(namespace && previewRecord?.mediaIds?.length),
     });
-    const previewAssets = previewTask ? historyMedia.data?.assets ?? [] : assets;
-    const previewMain = previewTask ? previewTask.content : prepared.main;
-    const previewReply = previewTask ? previewTask.replyContent : prepared.reply;
-    function editContent(value: string) { setContent(value); setPreviewSelection({ kind: 'editor' }); }
+    const previewAssets = previewRecord ? historyMedia.data?.assets ?? [] : assets;
+    const previewMain = scheduledPreview ? scheduledPreview.content : previewTask ? previewTask.content : prepared.main;
+    const previewReply = scheduledPreview ? null : previewTask ? previewTask.replyContent : prepared.reply;
+    function editContent(value: string) { setContent(value); returnToEditor(); }
     const scheduleTime = scheduledAt ? new Date(scheduledAt).getTime() : NaN;
     const scheduledIso = strategy === 'schedule' && Number.isFinite(scheduleTime) ? new Date(scheduleTime).toISOString() : undefined;
     const currentFingerprint = fingerprint(content, allowUrl, split, settings.data?.mode ?? 'mock', assets, scheduledIso);
@@ -194,6 +204,7 @@ function Composer() {
         }
         else {
             setTab('history');
+            setScheduledPreviewId(null);
             setPreviewSelection({ kind: 'task', id: result.task.id });
             client.setQueryData<{ tasks: PublishTask[] }>(['tasks'], previous => ({ tasks: [result.task, ...(previous?.tasks ?? []).filter(task => task.id !== result.task.id)] }));
             setNotice(result.task.status === 'published' ? (result.mode === 'mock' ? '请求已完成（未发送到 X）。' : '发布完成，已写入发布记录。') : errorCodeMessage(result.task.errorMessage) ?? '发布结果需要核对。请查看记录，主帖不会自动重发。');
@@ -215,7 +226,7 @@ function Composer() {
         setDraftId(draft.id);
         setAssets(restored.assets);
         setMissingMedia(restored.missing);
-        setPreviewSelection({ kind: 'editor' });
+        returnToEditor();
         setNotice('已载入草稿。');
     }
     finally {
@@ -237,27 +248,29 @@ function Composer() {
  <div className="compose-grid"><section className="panel editor-panel"><div className="panel-heading"><h2><PenLine size={18}/>{draftId ? '编辑草稿' : '新建帖子'}</h2></div>
  {reference && <div className="inspiration-note"><div><Sparkles size={17}/><strong>创作参考</strong><button className="text-button" onClick={() => setReference(null)}>收起</button></div><p>{reference.text}</p><span>@{reference.authorHandle}</span><button className="text-button" onClick={() => { editContent(content ? `${content}\n\n${reference.text}` : reference.text); setReference(null); }}>将参考正文带入编辑器</button></div>}
  <div className="editor-body"><label className="editor-label" htmlFor="post-content">帖子正文</label><textarea id="post-content" value={content} onChange={event => editContent(event.target.value)} maxLength={10000} placeholder="今天，有什么值得分享？" rows={6} disabled={publish.isPending}/><div className="editor-bottom"><div className="quick-tags">{['#AI', '#BuildInPublic', '#开发记录'].map(tag => <button key={tag} className="tag-button" onClick={() => editContent(content + (content ? ' ' : '') + tag)} disabled={publish.isPending}>{tag}</button>)}</div><span className={`character-counter ${prepared.mainCount > 280 ? 'over-limit' : ''}`}><span className="character-ring" style={{ background: `conic-gradient(${prepared.mainCount > 280 ? '#d54b52' : '#6366f1'} ${Math.min(100, prepared.mainCount / 280 * 100)}%, #e8eaf0 0)` }}/>{prepared.mainCount} / 280</span></div></div>
- <MediaPicker assets={assets} onChange={value => { setAssets(value); setPreviewSelection({ kind: 'editor' }); }} disabled={publish.isPending || save.isPending} onBusyChange={value => { mediaBusyRef.current = value; setMediaBusy(value); }}/>
+ <MediaPicker assets={assets} onChange={value => { setAssets(value); returnToEditor(); }} disabled={publish.isPending || save.isPending} onBusyChange={value => { mediaBusyRef.current = value; setMediaBusy(value); }}/>
  {missingMedia.length > 0 && <div className="notice notice-error missing-media" role="alert"><span>{missingMedia.length} 张图片无法恢复。请重新选择图片，或明确移除失效附件后再提交。</span><button className="text-button" onClick={() => setMissingMedia([])}>移除失效附件</button></div>}
  <div className={`cost-panel ${prepared.hasUrl ? 'with-url' : ''}`}><div className="cost-panel-title"><span><LinkIcon size={17}/>{prepared.hasUrl ? '正文包含链接' : '发布费用预估'}</span><strong>{totalMicros === null ? '费用待配置' : usd(totalMicros / 1e6)}</strong></div><p>{settings.data?.mode === 'mock' ? '当前环境不会向 X 发送请求。' : '按文本、图片上传、替代文本及回复的配置费率合计估算。'}</p>{prepared.hasUrl && <div className="url-options"><label><input type="radio" name="url-strategy" checked={!split && allowUrl} onChange={() => { setSplit(false); setAllowUrl(true); }} disabled={publish.isPending}/>保留正文链接</label><label><input type="radio" name="url-strategy" checked={split} onChange={() => { setSplit(true); setAllowUrl(false); }} disabled={publish.isPending}/>链接放入首条回复</label>{split && <span>主帖与回复分别计费 · 回复 {prepared.replyCount} / 280 字符</span>}</div>}</div>
  <div className="publish-strategy"><label><input type="radio" name="publish-strategy" checked={strategy === 'now'} onChange={() => setStrategy('now')} disabled={publish.isPending}/><Send size={16}/>立即发布</label><label><input type="radio" name="publish-strategy" checked={strategy === 'schedule'} onChange={() => setStrategy('schedule')} disabled={publish.isPending}/><CalendarClock size={16}/>定时发布</label>{strategy === 'schedule' && <div className="schedule-time"><label htmlFor="scheduled-at">发送日期与时间</label><input id="scheduled-at" type="datetime-local" value={scheduledAt} min={localDateTime(new Date())} onChange={event => setScheduledAt(event.target.value)} disabled={publish.isPending}/><span>当前时区：{timezone}</span></div>}</div>
  <div className="publish-actions"><button className="button button-secondary" disabled={save.isPending || publish.isPending || mediaBusy || Boolean(missingMedia.length)} onClick={() => save.mutate()}>{save.isPending ? <LoaderCircle size={17} className="spin"/> : <Save size={17}/>}保存草稿</button><button className="button button-primary" disabled={!valid || publish.isPending || !settings.data || locked || mediaBusy || totalMicros === null} onClick={submit}>{publish.isPending ? <LoaderCircle size={17} className="spin"/> : locked ? <Check size={17}/> : strategy === 'schedule' ? <CalendarClock size={17}/> : <Send size={17}/>} {publish.isPending ? '正在提交…' : locked ? '已提交 · 查看记录' : strategy === 'schedule' ? '保存排期' : '立即发布'}</button></div>{locked && <p className="submission-note">这段内容已有发布请求，请在右侧核对记录。修改内容、图片或时间会开始新的请求。</p>}
  </section><div className="compose-right">
  <section ref={previewPanelRef} id="post-preview-panel" tabIndex={-1} className={`panel preview-panel ${previewStyles.panel}`} aria-label="帖子预览" data-testid="post-preview">
-   {previewTask && previewVisit > 0 && <span key={previewVisit} className={previewStyles.attention} aria-hidden="true"/>}
-   <div className={`panel-heading ${previewStyles.heading}`}><h2><FileText size={18}/>{previewTask ? '记录预览' : '实时预览'}</h2>{previewTask && <button type="button" className="button button-secondary button-small" onClick={() => setPreviewSelection({ kind: 'editor' })}>返回实时预览</button>}</div>
+   {previewRecord && previewVisit > 0 && <span key={previewVisit} className={previewStyles.attention} aria-hidden="true"/>}
+   <div className={`panel-heading ${previewStyles.heading}`}><h2><FileText size={18}/>{scheduledPreview ? '排期预览' : previewTask ? '记录预览' : '实时预览'}</h2>{previewRecord && <button type="button" className="button button-secondary button-small" onClick={returnToEditor}>返回实时预览</button>}</div>
    {previewTask && <div className={previewStyles.recordMeta}><span className={`status-badge status-${previewTask.status}`}>{previewTask.mode === 'mock' && previewTask.status === 'published' ? '未发送到 X' : statusLabels[previewTask.status] ?? previewTask.status}</span><span>{dateTime(previewTask.createdAt)}</span>{previewTask.publishedTweetId && previewTask.mode === 'live' && <a target="_blank" rel="noopener noreferrer" href={`https://x.com/i/status/${encodeURIComponent(previewTask.publishedTweetId)}`}><ExternalLink size={13}/>查看原帖</a>}</div>}
+   {scheduledPreview && <div className={previewStyles.recordMeta}><span className={`status-badge status-${scheduledPreview.status}`}>{statusLabels[scheduledPreview.status] ?? scheduledPreview.status}</span><span>发送时间 {dateTime(scheduledPreview.scheduledAt)} · {timezone}</span></div>}
    <div className="tweet-preview">
-     <div className="preview-author"><span className="preview-avatar">X</span><div><strong>X 账号</strong><span>{previewTask ? '发布记录中的内容' : '编辑中的帖子'}</span></div></div>
-     <p className={previewMain ? '' : 'placeholder'}>{previewMain || (previewTask ? '图片帖子' : assets.length ? '' : '帖子预览')}</p>
-     {previewTask?.mediaIds?.length && historyMedia.isPending ? <p className={previewStyles.mediaNote}>正在读取已保存的图片…</p> : null}
+     <div className="preview-author"><span className="preview-avatar">X</span><div><strong>X 账号</strong><span>{scheduledPreview ? '待发送队列中的内容' : previewTask ? '发布记录中的内容' : '编辑中的帖子'}</span></div></div>
+     <p className={previewMain ? '' : 'placeholder'}>{previewMain || (previewRecord ? '图片帖子' : assets.length ? '' : '帖子预览')}</p>
+     {previewRecord?.mediaIds?.length && historyMedia.isPending ? <p className={previewStyles.mediaNote}>正在读取已保存的图片…</p> : null}
      {previewAssets.length > 0 && <div className={`preview-media-grid media-count-${previewAssets.length}`}>{previewAssets.map((asset, index) => <PreviewImage key={asset.id} asset={asset} index={index}/>)}</div>}
-     {previewTask && (historyMedia.data?.missing.length || historyMedia.error) ? <p className={previewStyles.mediaNote}>部分图片无法在本地预览，可通过原帖链接查看。</p> : null}
+     {previewRecord && (historyMedia.data?.missing.length || historyMedia.error) ? <p className={previewStyles.mediaNote}>部分图片无法在本地预览，可通过原帖链接查看。</p> : null}
      {previewReply && <div className="reply-preview"><span className="preview-avatar small">X</span><div><strong>首条回复</strong><p>{previewReply}</p></div></div>}
    </div>
+   {Boolean(scheduledPreview?.sourcePosts?.length) && <div className={previewStyles.sourcePosts}><h3>引用来源</h3><p>来源图片与视频供查看，发布时不会自动上传原帖媒体。</p>{scheduledPreview!.sourcePosts!.map(source => <SourcePostPreview key={source.id} post={source}/>)}</div>}
  </section>
  <section className="panel queue-panel"><div className="panel-heading"><div className="tabs"><button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}><Clock3 size={16}/>发布记录</button><button className={tab === 'scheduled' ? 'active' : ''} onClick={() => setTab('scheduled')}><CalendarClock size={16}/>待发送</button><button className={tab === 'drafts' ? 'active' : ''} onClick={() => setTab('drafts')}><FileText size={16}/>草稿箱{drafts.data?.drafts.length ? <span className="count-badge">{drafts.data.drafts.length}</span> : null}</button></div><button className="icon-button" aria-label="刷新记录" onClick={() => { void tasks.refetch(); void drafts.refetch(); void scheduled.refetch(); }}><RefreshCw size={16}/></button></div>
- {tab === 'history' ? (tasks.isPending ? <Loading /> : tasks.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(tasks.error)}/></div> : tasks.data?.tasks.length ? <div className="queue-items">{tasks.data.tasks.map(task => <div className={`queue-item ${previewTask?.id === task.id ? previewStyles.selectedRecord : ''}`} key={task.id}><div className="queue-item-meta"><span className={`status-badge status-${task.status}`}>{task.mode === 'mock' && task.status === 'published' ? '未发送到 X' : statusLabels[task.status] ?? task.status}</span><span>{dateTime(task.createdAt)}</span></div><p>{task.content || '图片帖子'}</p><MediaSummary ids={task.mediaIds ?? []}/><div className={previewStyles.recordActions}><button type="button" className="button button-secondary button-small" aria-controls="post-preview-panel" aria-pressed={previewTask?.id === task.id} onClick={() => showTaskPreview(task.id)}>查看预览</button>{previewTask?.id === task.id && <span className={previewStyles.selectionLabel}>当前预览</span>}</div><div className="queue-item-footer"><span>预计合计 {usd(task.estimatedCostMicros / 1e6)}</span>{task.publishedTweetId && task.mode === 'live' && <a target="_blank" rel="noopener noreferrer" href={`https://x.com/i/status/${encodeURIComponent(task.publishedTweetId)}`}><ExternalLink size={14}/>查看原帖</a>}</div>{errorCodeMessage(task.errorMessage) && <div className="task-warning">{errorCodeMessage(task.errorMessage)}</div>}{['uncertain', 'partial'].includes(task.status) && <div className="task-warning">请核对 X 账号记录；当前请求不会自动重发主帖。</div>}</div>)}</div> : <Empty title="还没有发布记录" description="提交第一条帖子后，可以在这里核对状态。"/>) : tab === 'scheduled' ? (scheduled.isPending ? <Loading /> : scheduled.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(scheduled.error)} retry={() => void scheduled.refetch()}/></div> : scheduled.data?.scheduled.length ? <div className="queue-items">{scheduled.data.scheduled.map(item => <div className="queue-item" key={item.id}><div className="queue-item-meta"><span className={`status-badge status-${item.status}`}>{statusLabels[item.status] ?? item.status}</span><span>{dateTime(item.scheduledAt)}</span></div><p>{item.content || '图片帖子'}</p><MediaSummary ids={item.mediaIds}/><div className="queue-item-footer"><span>发送时间 · {timezone}</span>{['scheduled', 'blocked'].includes(item.status) && <button className="text-button" onClick={() => { if (window.confirm('取消此发布排期？'))
+ {tab === 'history' ? (tasks.isPending ? <Loading /> : tasks.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(tasks.error)}/></div> : tasks.data?.tasks.length ? <div className="queue-items">{tasks.data.tasks.map(task => <div className={`queue-item ${previewTask?.id === task.id ? previewStyles.selectedRecord : ''}`} key={task.id}><div className="queue-item-meta"><span className={`status-badge status-${task.status}`}>{task.mode === 'mock' && task.status === 'published' ? '未发送到 X' : statusLabels[task.status] ?? task.status}</span><span>{dateTime(task.createdAt)}</span></div><p>{task.content || '图片帖子'}</p><MediaSummary ids={task.mediaIds ?? []}/><div className={previewStyles.recordActions}><button type="button" className="button button-secondary button-small" aria-controls="post-preview-panel" aria-pressed={previewTask?.id === task.id} onClick={() => showTaskPreview(task.id)}>查看预览</button>{previewTask?.id === task.id && <span className={previewStyles.selectionLabel}>当前预览</span>}</div><div className="queue-item-footer"><span>预计合计 {usd(task.estimatedCostMicros / 1e6)}</span>{task.publishedTweetId && task.mode === 'live' && <a target="_blank" rel="noopener noreferrer" href={`https://x.com/i/status/${encodeURIComponent(task.publishedTweetId)}`}><ExternalLink size={14}/>查看原帖</a>}</div>{errorCodeMessage(task.errorMessage) && <div className="task-warning">{errorCodeMessage(task.errorMessage)}</div>}{['uncertain', 'partial'].includes(task.status) && <div className="task-warning">请核对 X 账号记录；当前请求不会自动重发主帖。</div>}</div>)}</div> : <Empty title="还没有发布记录" description="提交第一条帖子后，可以在这里核对状态。"/>) : tab === 'scheduled' ? (scheduled.isPending ? <Loading /> : scheduled.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(scheduled.error)} retry={() => void scheduled.refetch()}/></div> : scheduled.data?.scheduled.length ? <div className="queue-items">{scheduled.data.scheduled.map(item => <div className={`queue-item ${scheduledPreview?.id === item.id ? previewStyles.selectedRecord : ''}`} key={item.id}><div className="queue-item-meta"><span className={`status-badge status-${item.status}`}>{statusLabels[item.status] ?? item.status}</span><span>{dateTime(item.scheduledAt)}</span></div><p>{item.content || '图片帖子'}</p><MediaSummary ids={item.mediaIds}/>{Boolean(item.sourcePosts?.length) && <span className="queue-media-summary">{item.sourcePosts!.length} 条引用来源</span>}<div className={previewStyles.recordActions}><button type="button" className="button button-secondary button-small" aria-controls="post-preview-panel" aria-pressed={scheduledPreview?.id === item.id} aria-label={'预览排期 ' + item.id} onClick={() => showScheduledPreview(item.id)}>查看预览</button>{scheduledPreview?.id === item.id && <span className={previewStyles.selectionLabel}>当前预览</span>}</div><div className="queue-item-footer"><span>发送时间 · {timezone}</span>{['scheduled', 'blocked'].includes(item.status) && <button className="text-button" onClick={() => { if (window.confirm('取消此发布排期？'))
         cancel.mutate(item.id); }} disabled={cancel.isPending}>取消排期</button>}</div>{item.error && <div className="task-warning">{errorCodeMessage(item.error) ?? (item.status === 'uncertain' ? '发布结果未确认，请核对账号记录。' : item.status === 'blocked' ? '预算或服务配置暂不可用，恢复后继续处理。' : '此任务未完成，请核对运行记录。')}</div>}</div>)}</div> : <Empty title="暂无排期" description="选择定时发布，内容将在指定时间进入发送流程。"/>) : (drafts.isPending ? <Loading /> : drafts.error ? <div className="panel-notice"><ErrorNotice message={errorMessage(drafts.error)}/></div> : drafts.data?.drafts.length ? <div className="queue-items">{drafts.data.drafts.map(draft => <div className="queue-item" key={draft.id}><div className="queue-item-meta"><span className="status-badge status-draft">草稿</span><span>{dateTime(draft.updatedAt)}</span></div><button className="draft-content" onClick={() => void load(draft)}>{draft.content || (draft.mediaIds?.length ? '图片草稿' : '空白草稿')}</button><MediaSummary ids={draft.mediaIds ?? []}/><div className="queue-item-footer"><button className="text-button" onClick={() => void load(draft)}>继续编辑</button><button className="icon-button" aria-label="删除草稿" onClick={() => { if (window.confirm('删除此草稿？'))
         remove.mutate(draft.id); }} disabled={remove.isPending}><Trash2 size={15}/></button></div></div>)}</div> : <Empty title="暂无草稿" description="未完成的内容，可以保存为草稿。"/>)}</section>
  </div></div></>;

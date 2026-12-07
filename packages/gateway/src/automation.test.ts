@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BudgetGuard, MemoryLedger, MemorySecrets, type AiModelSave, type AutoPlanInput, type ResearchSource, type SearchProvider } from '@x-pulse/core';
 import { AutomationGateway, ContentSettingsService, DEFAULT_AI_SETTINGS, DEFAULT_SEARCH_SETTINGS, DEFAULT_SYSTEM_PROMPT } from './automation.js';
+import type { XHotResearch } from './x-hot-research.js';
 
 const AI_KEY = 'test-ai-private-key-9384';
 const SEARCH_KEY = 'test-search-private-key-6172';
@@ -14,17 +15,68 @@ function aiInput(overrides: Partial<AiModelSave> = {}): AiModelSave {
   const { configured, apiKeySuffix, ...defaults } = DEFAULT_AI_SETTINGS;
   return { ...defaults, baseUrl: 'https://models.example.test/v1', model: 'writer-model', apiKey: AI_KEY, ...overrides };
 }
-async function setup(provider: SearchProvider = 'deepseek', options: { fetcher?: typeof fetch; limit?: number; lookup?: (host: string) => Promise<{ address: string; family: number }[]>; timeoutMs?: number; modelTimeoutMs?: number; mode?: 'mock' | 'live'; allowProxyFakeIp?: boolean } = {}) {
+async function setup(provider: SearchProvider = 'deepseek', options: { fetcher?: typeof fetch; limit?: number; lookup?: (host: string) => Promise<{ address: string; family: number }[]>; timeoutMs?: number; modelTimeoutMs?: number; mode?: 'mock' | 'live'; allowProxyFakeIp?: boolean; hotResearch?: Pick<XHotResearch, 'ensureReady' | 'search'> } = {}) {
   const store = new MemorySecrets();
   const settings = new ContentSettingsService({ store, masterKey: 'ab'.repeat(32) });
   await settings.saveAi(aiInput());
   await settings.saveSearch({ provider, maxResults: 5, baseUrl: DEFAULT_SEARCH_SETTINGS.providers[provider].baseUrl, estimatedCostMicros: DEFAULT_SEARCH_SETTINGS.providers[provider].estimatedCostMicros, apiKey: SEARCH_KEY });
   const ledger = new MemoryLedger();
   const budget = new BudgetGuard(ledger, { monthlyLimitMicros: options.limit ?? 1_000_000, now, mode: options.mode ?? 'live' });
-  const gateway = new AutomationGateway({ settings, budget, mode: options.mode ?? 'live', fetcher: options.fetcher, lookup: options.lookup, timeoutMs: options.timeoutMs, modelTimeoutMs: options.modelTimeoutMs, now, allowProxyFakeIp: options.allowProxyFakeIp });
+  const gateway = new AutomationGateway({ settings, budget, mode: options.mode ?? 'live', fetcher: options.fetcher, lookup: options.lookup, timeoutMs: options.timeoutMs, modelTimeoutMs: options.modelTimeoutMs, now, allowProxyFakeIp: options.allowProxyFakeIp, hotResearch: options.hotResearch });
   return { store, settings, ledger, budget, gateway };
 }
 const completion = (value: unknown, finishReason = 'stop') => Response.json({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify(value) } }] });
+
+describe('X hot-post generation gateway', () => {
+  it('requires AI and the X reader without requiring a separate web-search key', async () => {
+    const hotResearch = { ensureReady: vi.fn(async () => {}), search: vi.fn(async () => [source]) };
+    const { gateway, settings } = await setup('deepseek', { hotResearch });
+    await settings.clearSearch('deepseek');
+    await expect(gateway.ensureReady({ ...plan, useXHotPosts: true })).resolves.toBeUndefined();
+    expect(hotResearch.ensureReady).toHaveBeenCalledTimes(1);
+    await expect(gateway.ensureReady(plan)).rejects.toMatchObject({ code: 'SEARCH_NOT_CONFIGURED' });
+    await settings.clearAi();
+    await expect(gateway.ensureReady({ ...plan, useXHotPosts: true })).rejects.toMatchObject({ code: 'AI_NOT_CONFIGURED' });
+    expect(hotResearch.ensureReady).toHaveBeenCalledTimes(1);
+  });
+  it('reports an unavailable hot reader and delegates source lookup without changing the query', async () => {
+    const missing = await setup();
+    await expect(missing.gateway.ensureReady({ ...plan, useXHotPosts: true })).rejects.toMatchObject({ code: 'X_HOT_POSTS_UNAVAILABLE' });
+    const input = { plan: { ...plan, useXHotPosts: true }, query: 'AI OR design', maxResults: 8 };
+    await expect(missing.gateway.hotPosts(input)).rejects.toMatchObject({ code: 'X_HOT_POSTS_UNAVAILABLE' });
+    const hotResearch = { ensureReady: vi.fn(async () => {}), search: vi.fn(async () => [source]) };
+    const { gateway } = await setup('deepseek', { hotResearch });
+    expect(await gateway.hotPosts(input)).toEqual([source]);
+    expect(hotResearch.search).toHaveBeenCalledExactlyOnceWith(input);
+  });
+  it('plans one X-native query and supplies original text and interaction context without claiming video perception', async () => {
+    const requests: { messages: { role: string; content: string }[] }[] = [];
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_, init) => {
+      const request = JSON.parse(String(init?.body)); requests.push(request);
+      return completion(JSON.parse(request.messages[1].content).task === 'plan_search'
+        ? { queries: ['AI OR design', 'an extra query'] } : generated);
+    });
+    const { gateway } = await setup('deepseek', { fetcher });
+    const xPlan = { ...plan, useXHotPosts: true, hotPostWindowHours: 168 as const, hotPostMinLikes: 200, hotPostMinViews: 5000 };
+    expect(await gateway.queries({ plan: xPlan, recentPosts: [] })).toEqual(['AI OR design']);
+    const xSource: ResearchSource = { ...source, content: '原帖正文：模型加入了具体的排版参数。', xPost: {
+      id: '42', text: '模型加入了具体的排版参数。', authorName: '原作者', authorHandle: 'fixture', lang: 'zh',
+      likes: 324, retweets: 23, replies: 11, views: 12300, createdAt: '2026-12-07T10:00:00Z',
+      url: 'https://x.com/fixture/status/42', mediaUrls: [], isReply: false, isRetweet: false,
+      media: [{ type: 'video', url: 'https://video.twimg.com/42.mp4', previewUrl: 'https://pbs.twimg.com/42.jpg', altText: '作者介绍排版参数' }],
+    } };
+    await gateway.generate({ plan: xPlan, sources: [xSource], recentPosts: [], revisionFeedback: [] });
+    expect(requests[0]?.messages[0]?.content).toContain('适用于X原帖');
+    const context = JSON.parse(requests[1]!.messages[1]!.content);
+    expect(context.plan).toMatchObject({ useXHotPosts: true, hotPostWindowHours: 168, hotPostMinLikes: 200, hotPostMinViews: 5000 });
+    expect(context.sources[0]).toMatchObject({ content: xSource.content, xPost: { authorHandle: 'fixture', likes: 324, views: 12300,
+      media: [{ type: 'video', authorProvidedAltText: '作者介绍排版参数' }] } });
+    expect(context.sources[0].xPost.mediaNote).toContain('没有读取图片或视频画面');
+    expect(JSON.stringify(context)).not.toContain('video.twimg.com');
+    expect(JSON.stringify(context)).not.toContain('pbs.twimg.com');
+    expect(requests[1]?.messages[0]?.content).toContain('不得编造图片、视频里的情节');
+  });
+});
 
 describe('encrypted automation service settings', () => {
   it('returns masked status, preserves a blank key, and disables only the cleared service', async () => {

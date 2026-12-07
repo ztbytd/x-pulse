@@ -1,10 +1,12 @@
-import type { Mode, PublishInput } from './types.js';
+import type { Mode, Post, PublishInput } from './types.js';
 
 export type ScheduleStatus = 'scheduled' | 'running' | 'completed' | 'failed' | 'cancelled' | 'uncertain' | 'blocked';
 export interface ScheduleInput extends PublishInput {
   scheduledAt: string;
   mediaIds?: string[];
   mediaVersions?: number[];
+  /** Public source references for preview; they are not uploaded media attachments. */
+  sourcePosts?: Post[];
 }
 export interface ScheduledPost {
   id: string;
@@ -24,6 +26,7 @@ export interface ScheduledPost {
   error: string | null;
   createdAt: string;
   updatedAt: string;
+  sourcePosts?: Post[];
 }
 export interface ScheduledStore {
   list(mode: Mode): Promise<ScheduledPost[]>;

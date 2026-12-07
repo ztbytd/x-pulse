@@ -1,10 +1,11 @@
 import { TwitterApi } from 'twitter-api-v2';
 export { ManagedReadAdapter, ManagedWriteAdapter, ManagedConnectionTester } from './managed.js';
 import { z } from 'zod';
-import { DomainError, type FeedQuery, type Post, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
+import { DomainError, type FeedQuery, type Post, type PostMedia, type ReadAdapter, type WriteAdapter } from '@x-pulse/core';
 export * from './managed.js';
 export * from './x-oauth2.js';
 export * from './automation.js';
+export * from './x-hot-research.js';
 const count = z.number().int().nonnegative().safe();
 function safeAvatarUrl(value: unknown): string | undefined {
     if (typeof value !== 'string' || !value.trim() || value.length > 4000) return undefined;
@@ -22,8 +23,40 @@ const tweetSchema = z.object({
     createdAt: z.string().refine(value => Number.isFinite(Date.parse(value))),
     isReply: z.boolean().optional().default(false),
     isRetweet: z.boolean().optional().default(false),
-    extendedEntities: z.object({ media: z.array(z.object({ media_url_https: z.string().url() })).optional() }).optional(),
+    extendedEntities: z.unknown().optional(),
 });
+const object = (value: unknown): Record<string, unknown> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+function xMediaUrl(value: unknown, kind: 'photo' | 'video'): string | undefined {
+    if (typeof value !== 'string' || value.length > 4000) return undefined;
+    try {
+        const url = new URL(value);
+        if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hostname !== (kind === 'photo' ? 'pbs.twimg.com' : 'video.twimg.com')) return undefined;
+        url.hash = '';
+        return url.href;
+    } catch { return undefined; }
+}
+function tweetMedia(value: unknown): PostMedia[] {
+    const media = object(value).media;
+    if (!Array.isArray(media)) return [];
+    const seen = new Set<string>();
+    return media.slice(0, 8).flatMap(value => {
+        const item = object(value), type = item.type ?? 'photo';
+        const poster = xMediaUrl(item.media_url_https, 'photo');
+        const alt = typeof item.ext_alt_text === 'string' ? item.ext_alt_text.slice(0, 1000) : typeof item.alt_text === 'string' ? item.alt_text.slice(0, 1000) : undefined;
+        let result: PostMedia | undefined;
+        if (type === 'photo' && poster) result = { type: 'photo', url: poster, ...(alt ? { altText: alt } : {}) };
+        if (type === 'video' || type === 'animated_gif') {
+            const info = object(item.video_info);
+            const variants = Array.isArray(info.variants) ? info.variants : [];
+            const videos = variants.map(object).filter(variant => variant.content_type === 'video/mp4' && xMediaUrl(variant.url, 'video'))
+                .sort((a, b) => (typeof b.bitrate === 'number' && Number.isFinite(b.bitrate) ? b.bitrate : 0) - (typeof a.bitrate === 'number' && Number.isFinite(a.bitrate) ? a.bitrate : 0));
+            const url = xMediaUrl(videos[0]?.url, 'video');
+            if (url) result = { type, url, ...(poster ? { previewUrl: poster } : {}), ...(alt ? { altText: alt } : {}) };
+        }
+        if (!result || seen.has(result.url)) return [];
+        seen.add(result.url); return [result];
+    });
+}
 const searchResponse = z.object({ tweets: z.array(tweetSchema).max(20) });
 const trendsResponse = z.object({
     trends: z.array(z.object({ trend: z.object({ name: z.string(), target: z.object({ query: z.string() }) }) })).max(15),
@@ -45,6 +78,7 @@ export class TwitterApiIoReader implements ReadAdapter {
         trendsRequestCostMicros: number;
         fetcher?: typeof fetch;
         now?: () => Date;
+        timeoutMs?: number;
     }) {
         if (!options.apiKey.trim())
             throw new Error('TwitterAPI.io key is required');
@@ -76,15 +110,19 @@ export class TwitterApiIoReader implements ReadAdapter {
         if (!result.success)
             throw new DomainError('UPSTREAM_RESPONSE_INVALID', 502, '读取服务返回的数据格式无效。');
         return {
-            posts: result.data.tweets.map(post => ({
-                id: post.id, text: post.text, authorHandle: post.author.userName, authorName: post.author.name,
-                ...(post.author.profilePicture ? { authorAvatarUrl: post.author.profilePicture } : {}),
-                lang: post.lang, likes: post.likeCount, retweets: post.retweetCount, replies: post.replyCount,
-                views: post.viewCount, createdAt: new Date(post.createdAt).toISOString(),
-                url: `https://x.com/${encodeURIComponent(post.author.userName)}/status/${encodeURIComponent(post.id)}`,
-                mediaUrls: post.extendedEntities?.media?.map(media => media.media_url_https) ?? [],
-                isReply: post.isReply, isRetweet: post.isRetweet,
-            })),
+            posts: result.data.tweets.map(post => {
+                const media = tweetMedia(post.extendedEntities);
+                return {
+                    id: post.id, text: post.text, authorHandle: post.author.userName, authorName: post.author.name,
+                    ...(post.author.profilePicture ? { authorAvatarUrl: post.author.profilePicture } : {}),
+                    lang: post.lang, likes: post.likeCount, retweets: post.retweetCount, replies: post.replyCount,
+                    views: post.viewCount, createdAt: new Date(post.createdAt).toISOString(),
+                    url: `https://x.com/${encodeURIComponent(post.author.userName)}/status/${encodeURIComponent(post.id)}`,
+                    mediaUrls: media.filter(item => item.type === 'photo').map(item => item.url),
+                    ...(media.length ? { media } : {}),
+                    isReply: post.isReply, isRetweet: post.isRetweet,
+                };
+            }),
             // A fixed page estimate also covers the provider's minimum request charge.
             costMicros: this.maxReadCostMicros,
         };
@@ -105,7 +143,7 @@ export class TwitterApiIoReader implements ReadAdapter {
         try {
             const response = await this.fetcher(url, {
                 headers: { 'X-API-Key': this.options.apiKey },
-                signal: AbortSignal.timeout(3000),
+                signal: AbortSignal.timeout(this.options.timeoutMs ?? 20000),
                 redirect: 'error',
             });
             if (!response.ok)
