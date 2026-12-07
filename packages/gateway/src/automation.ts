@@ -242,10 +242,12 @@ export class AutomationGateway implements AutomationContentEngine {
   private readonly fetcher: typeof fetch;
   private readonly resolver: DnsResolver;
   private readonly timeoutMs: number;
-  constructor(private readonly options: { settings: ContentSettingsService; budget: BudgetGuard; mode: Mode; fetcher?: typeof fetch; lookup?: DnsResolver; timeoutMs?: number; now?: () => Date; allowProxyFakeIp?: boolean }) {
+  private readonly modelTimeoutMs: number;
+  constructor(private readonly options: { settings: ContentSettingsService; budget: BudgetGuard; mode: Mode; fetcher?: typeof fetch; lookup?: DnsResolver; timeoutMs?: number; modelTimeoutMs?: number; now?: () => Date; allowProxyFakeIp?: boolean }) {
     this.fetcher = options.fetcher ?? fetch;
     this.resolver = options.lookup ?? (hostname => dnsLookup(hostname, { all: true, verbatim: true }));
     this.timeoutMs = options.timeoutMs ?? 30000;
+    this.modelTimeoutMs = options.timeoutMs ?? options.modelTimeoutMs ?? 60000;
   }
   private async checkUrl(url: URL): Promise<void> {
     const checked = endpointUrl(url.origin + url.pathname);
@@ -270,7 +272,7 @@ export class AutomationGateway implements AutomationContentEngine {
     let status: number | undefined;
     let result: JsonRecord;
     try {
-      const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('Service timed out')); }, this.timeoutMs); timer.unref?.(); });
+      const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error('Service timed out')); }, input.provider === 'ai_model' ? this.modelTimeoutMs : this.timeoutMs); timer.unref?.(); });
       const operation = (async () => {
         const response = await this.fetcher(url, { method: encoded === undefined ? 'GET' : 'POST', body: encoded, headers: { ...input.headers, ...(encoded === undefined ? {} : { 'Content-Type': 'application/json' }) }, signal: controller.signal, redirect: 'error' });
         status = response.status;

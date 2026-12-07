@@ -128,7 +128,19 @@ function similar(a: string, b: string): boolean {
 }
 function reasonFor(error: unknown): string {
   if (error instanceof DomainError) {
-    const messages: Record<string, string> = { BUDGET_EXCEEDED: '现有总预算不足，本次未继续执行。', AI_NOT_CONFIGURED: '请先配置 AI 模型。', SEARCH_NOT_CONFIGURED: '请先配置检索服务。', CREDENTIALS_UNAVAILABLE: '服务凭据尚未配置。', MASTER_KEY_REQUIRED: '服务端主密钥尚未配置。', X_CREDITS_DEPLETED: 'X API 余额不足，本次未发布。' };
+    const messages: Record<string, string> = {
+      BUDGET_EXCEEDED: '现有总预算不足，本次未继续执行。',
+      AI_NOT_CONFIGURED: '请先配置 AI 模型。', SEARCH_NOT_CONFIGURED: '请先配置检索服务。',
+      CREDENTIALS_UNAVAILABLE: '服务凭据尚未配置。', MASTER_KEY_REQUIRED: '服务端主密钥尚未配置。',
+      X_CREDITS_DEPLETED: 'X API 余额不足，本次未发布。',
+      AI_OUTPUT_TRUNCATED: '模型输出达到长度上限，请在系统设置增加输出上限或缩短要求。',
+      AI_OUTPUT_INVALID: '模型返回格式不符合要求，本次内容未进入发布。',
+      CONTENT_RESPONSE_INVALID: '内容服务返回的数据格式不符合要求，本次未发布。',
+      CONTENT_SERVICE_UNAVAILABLE: '内容服务未按时完成或暂不可用，本次未发布，请检查服务状态。',
+      CONTENT_AUTH_FAILED: '内容服务凭据或权限错误，请检查系统设置。',
+      CONTENT_CREDITS_DEPLETED: '内容服务供应商余额不足，本次未继续执行。',
+      AI_CONTEXT_TOO_LARGE: '检索资料或提示词过长，请缩短后重试。',
+    };
     return messages[error.code] ?? '检索、生成或发布服务暂不可用，请检查系统设置。';
   }
   return '任务执行未完成，请核对服务状态。';

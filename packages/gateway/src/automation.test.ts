@@ -14,14 +14,14 @@ function aiInput(overrides: Partial<AiModelSave> = {}): AiModelSave {
   const { configured, apiKeySuffix, ...defaults } = DEFAULT_AI_SETTINGS;
   return { ...defaults, baseUrl: 'https://models.example.test/v1', model: 'writer-model', apiKey: AI_KEY, ...overrides };
 }
-async function setup(provider: SearchProvider = 'deepseek', options: { fetcher?: typeof fetch; limit?: number; lookup?: (host: string) => Promise<{ address: string; family: number }[]>; timeoutMs?: number; mode?: 'mock' | 'live'; allowProxyFakeIp?: boolean } = {}) {
+async function setup(provider: SearchProvider = 'deepseek', options: { fetcher?: typeof fetch; limit?: number; lookup?: (host: string) => Promise<{ address: string; family: number }[]>; timeoutMs?: number; modelTimeoutMs?: number; mode?: 'mock' | 'live'; allowProxyFakeIp?: boolean } = {}) {
   const store = new MemorySecrets();
   const settings = new ContentSettingsService({ store, masterKey: 'ab'.repeat(32) });
   await settings.saveAi(aiInput());
   await settings.saveSearch({ provider, maxResults: 5, baseUrl: DEFAULT_SEARCH_SETTINGS.providers[provider].baseUrl, estimatedCostMicros: DEFAULT_SEARCH_SETTINGS.providers[provider].estimatedCostMicros, apiKey: SEARCH_KEY });
   const ledger = new MemoryLedger();
   const budget = new BudgetGuard(ledger, { monthlyLimitMicros: options.limit ?? 1_000_000, now, mode: options.mode ?? 'live' });
-  const gateway = new AutomationGateway({ settings, budget, mode: options.mode ?? 'live', fetcher: options.fetcher, lookup: options.lookup, timeoutMs: options.timeoutMs, now, allowProxyFakeIp: options.allowProxyFakeIp });
+  const gateway = new AutomationGateway({ settings, budget, mode: options.mode ?? 'live', fetcher: options.fetcher, lookup: options.lookup, timeoutMs: options.timeoutMs, modelTimeoutMs: options.modelTimeoutMs, now, allowProxyFakeIp: options.allowProxyFakeIp });
   return { store, settings, ledger, budget, gateway };
 }
 const completion = (value: unknown, finishReason = 'stop') => Response.json({ choices: [{ finish_reason: finishReason, message: { content: JSON.stringify(value) } }] });
@@ -285,6 +285,54 @@ describe('bounded provider transport', () => {
     const second = await setup('deepseek', { fetcher: failed });
     let message = ''; try { await second.gateway.testAi(); } catch (error) { message = String(error); }
     expect(message).not.toContain(AI_KEY); expect(message).not.toContain('Authorization'); expect(failed).toHaveBeenCalledTimes(1);
+  });
+  it('allows a 45-second model response while retaining the 30-second search deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(url => String(url).endsWith('/chat/completions')
+        ? new Promise(resolve => setTimeout(() => resolve(completion({ text: '连接正常' })), 45000))
+        : new Promise(() => {}));
+      const { gateway, budget } = await setup('deepseek', { fetcher });
+      let modelFinished = false;
+      const model = gateway.testAi().finally(() => { modelFinished = true; });
+      const search = expect(gateway.testSearch('report')).rejects.toMatchObject({ code: 'CONTENT_SERVICE_UNAVAILABLE' });
+      await vi.advanceTimersByTimeAsync(30000);
+      await search;
+      expect(modelFinished).toBe(false);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(await model).toEqual({ text: '连接正常' });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(await budget.summary()).toMatchObject({ spentMicros: 20750, reservedMicros: 0 });
+    } finally { vi.useRealTimers(); }
+  });
+  it('supports a model-specific deadline without shortening search requests', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => {}));
+      const { gateway, budget } = await setup('deepseek', { fetcher, modelTimeoutMs: 20 });
+      let searchFinished = false;
+      const model = expect(gateway.testAi()).rejects.toMatchObject({ code: 'CONTENT_SERVICE_UNAVAILABLE' });
+      const search = expect(gateway.testSearch('report')).rejects.toMatchObject({ code: 'CONTENT_SERVICE_UNAVAILABLE' }).finally(() => { searchFinished = true; });
+      await vi.advanceTimersByTimeAsync(20);
+      await model;
+      expect(searchFinished).toBe(false);
+      await vi.advanceTimersByTimeAsync(29980);
+      await search;
+      expect((await budget.records()).every(row => row.status === 'uncertain')).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+  it('lets an explicit shared timeout override both model and search deadlines', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = vi.fn<typeof fetch>().mockImplementation(() => new Promise(() => {}));
+      const { gateway, budget } = await setup('deepseek', { fetcher, timeoutMs: 5, modelTimeoutMs: 60000 });
+      const model = expect(gateway.testAi()).rejects.toMatchObject({ code: 'CONTENT_SERVICE_UNAVAILABLE' });
+      const search = expect(gateway.testSearch('report')).rejects.toMatchObject({ code: 'CONTENT_SERVICE_UNAVAILABLE' });
+      await vi.advanceTimersByTimeAsync(5);
+      await Promise.all([model, search]);
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect((await budget.records()).every(row => row.status === 'uncertain')).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
   it('rejects oversized response bodies and does not follow redirect responses', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('x'.repeat(2_000_001))).mockResolvedValueOnce(new Response(null, { status: 302, headers: { Location: 'https://127.0.0.1/private' } }));

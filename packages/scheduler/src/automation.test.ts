@@ -92,6 +92,25 @@ describe('automatic publication planning', () => {
 });
 
 describe('automatic content generation and publication', () => {
+  it('persists actionable trial guidance for truncated output without exposing the upstream error', async () => {
+    const s = setup(), plan = await s.service.savePlan(input());
+    vi.mocked(s.engine.generate).mockRejectedValue(new DomainError('AI_OUTPUT_TRUNCATED', 502, 'private upstream response: test-secret-value'));
+    const trial = await s.service.trial(plan.id);
+    expect(trial).toMatchObject({ status: 'failed', attempts: 0, reason: '模型输出达到长度上限，请在系统设置增加输出上限或缩短要求。', publishedTaskId: null, publishedTweetId: null });
+    expect((await s.store.getRun(trial.id, 'live'))?.reason).toBe(trial.reason);
+    expect(JSON.stringify(trial)).not.toContain('test-secret-value');
+    expect(s.engine.review).not.toHaveBeenCalled(); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
+  it('explains an unavailable content service and leaves the scheduled failure terminal without retrying', async () => {
+    const s = setup(), plan = await s.service.savePlan(input({ enabled: true }));
+    vi.mocked(s.engine.search).mockRejectedValue(new DomainError('CONTENT_SERVICE_UNAVAILABLE', 502, 'private upstream response: test-secret-value'));
+    s.at('2026-12-07T00:50:00Z'); await s.service.tick();
+    const run = (await s.service.listRuns({ planId: plan.id, day: '2026-12-07' })).find(row => row.slot === 0)!;
+    expect(run).toMatchObject({ status: 'failed', reason: '内容服务未按时完成或暂不可用，本次未发布，请检查服务状态。', publishedTaskId: null, publishedTweetId: null });
+    expect(JSON.stringify(run)).not.toContain('test-secret-value');
+    s.at('2026-12-07T01:00:00Z'); await s.service.tick();
+    expect(s.engine.search).toHaveBeenCalledTimes(1); expect(s.engine.generate).not.toHaveBeenCalled(); expect(s.publish.publish).not.toHaveBeenCalled();
+  });
   it('keeps trials separate from daily quota and never publishes, even for an enabled publish plan', async () => {
     const s = setup(), plan = await s.service.savePlan(input({ enabled: true }));
     const trial = await s.service.trial(plan.id);
