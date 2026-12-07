@@ -37,7 +37,7 @@ docker compose --env-file .env.production -f compose.production.yaml up -d --bui
 docker compose --env-file .env.production -f compose.production.yaml ps
 ```
 
-迁移容器先执行四次版本化数据库迁移，成功后 API 才会启动。Worker 使用相同数据库、Redis、上传卷和配置。它负责排期执行、队列恢复与关键词巡检，必须持续运行。
+迁移容器先执行仓库中的版本化数据库迁移，成功后 API 才会启动。Worker 使用相同数据库、Redis、上传卷和配置。它负责排期执行、队列恢复、关键词巡检与自动发帖，必须持续运行。
 
 启用本配置管理的证书续签：
 
@@ -82,4 +82,4 @@ gzip -dc xpulse-YYYYMMDDTHHMMSSZ.sql.gz | docker compose --env-file .env.product
 
 使用 `docker compose --env-file .env.production -f compose.production.yaml logs --tail=100 api worker web nginx backup` 查看近期日志。登录异常先核对公开来源、HTTPS 和 Secure Cookie；Worker 未执行时核对进程、Redis 和排期状态。生产配置不会回显原始上游错误或密钥。
 
-本次已在本地隔离 Docker 项目验证生产编排，详见 [测试记录](testing.md)。远程 VPS、域名与真实收费账号尚未接入。
+隔离生产编排验收的命令和条件见 [测试与验证](testing.md)。部署后核对自己的域名、证书、网络、账号权限和实际供应商费用。

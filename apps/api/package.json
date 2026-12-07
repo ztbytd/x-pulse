@@ -2,6 +2,7 @@
   "name": "@x-pulse/api",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "dev": "node --conditions=development --import tsx --watch src/server.ts",

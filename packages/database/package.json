@@ -2,6 +2,7 @@
   "name": "@x-pulse/database",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "exports": {
     ".": {
