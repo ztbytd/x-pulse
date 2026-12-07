@@ -111,6 +111,20 @@ The separate `pnpm test:subpath` suite requires a Web build with `NEXT_PUBLIC_BA
 
 Production Compose configuration includes Web, API, Worker, PostgreSQL, Redis, HTTPS through Nginx, and backups. See [deployment](docs/deployment.md) and [Caddy/shared-host examples](docs/aliyun-deployment.md). A subpath deployment requires rebuilding with `NEXT_PUBLIC_BASE_PATH` and matching cookie/OAuth paths.
 
+## Documentation
+
+| Guide | English | 简体中文 |
+| --- | --- | --- |
+| Docker deployment | [Read](docs/deployment.md) | [阅读](docs/deployment.zh-CN.md) |
+| Native/systemd deployment | [Read](deploy/native/README.md) | [阅读](deploy/native/README.zh-CN.md) |
+| Shared Caddy host | [Read](docs/aliyun-deployment.md) | [阅读](docs/aliyun-deployment.zh-CN.md) |
+| Automation | [Read](docs/automation.md) | [阅读](docs/automation.zh-CN.md) |
+| X OAuth 2.0 | [Read](docs/x-oauth2.md) | [阅读](docs/x-oauth2.zh-CN.md) |
+| Testing | [Read](docs/testing.md) | [阅读](docs/testing.zh-CN.md) |
+| Implementation | [Read](docs/implementation.md) | [阅读](docs/implementation.zh-CN.md) |
+| Internationalization | [Read](docs/i18n.md) | [阅读](docs/i18n.zh-CN.md) |
+| Original design (historical) | [Read](docs/x-pulse-plan.md) | [阅读](docs/x-pulse-plan.zh-CN.md) |
+
 ## Project layout
 
 | Path | Responsibility |

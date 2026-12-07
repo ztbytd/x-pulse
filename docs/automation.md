@@ -1,60 +1,62 @@
-# 自动发帖
+# Automated posting
 
-## 先配置服务
+[English](automation.md) · [简体中文](automation.zh-CN.md)
 
-在“系统设置”保存 AI 模型。AI 统一使用 OpenAI 兼容接口：填写 Base URL、API Key 和模型名称。可以先保存地址与 Key，再获取模型列表、选择模型并保存。系统提示词可编辑，默认要求口语化、直接表达事实和观点、依据来源写作，并避免防御性描述和重复内容。
+## Configure services first
 
-取材方式由计划中的“筛选 X 热帖生成”开关决定。开启后需要配置 TwitterAPI.io 读取 API Key，按关键词和热度筛选 X 帖子，不需要网页检索 Key；关闭后使用下方的网络检索服务。实际发布还需要在系统设置中连接 X 账号。
+Save an AI model in **Settings**. All models use an OpenAI-compatible interface: enter the Base URL, API Key, and model name. You can save the URL and key first, fetch the model list, then select and save a model. The system prompt is editable. Its default instructions call for conversational writing, direct statements of facts and opinions, source-based content, and no defensive language or repetition.
 
-检索支持以下服务，每家独立保存 Key。切换下拉框只查看该服务的配置，点击“保存检索配置”后才切换实际使用的服务。
+The plan's **Generate from trending X posts** switch determines the source workflow. When enabled, it uses the TwitterAPI.io read API Key to select X posts by keyword and engagement; no web-search key is required. When disabled, it uses the web-search service configured below. Publishing also requires connecting an X account in Settings.
 
-| 服务 | 官方文档 |
+The following search services are supported, each with its own saved key. Changing the dropdown only displays that service's configuration. The active service changes when you click **Save search settings**.
+
+| Service | Official documentation |
 | --- | --- |
 | DeepSeek Search | [Search & Fetch](https://api-docs.deepseek.com/guides/search/index.html) |
 | Tavily | [Search API](https://docs.tavily.com/documentation/api-reference/endpoint/search) |
 | Exa | [Search API](https://exa.ai/docs/reference/search) |
 | Brave | [LLM Context](https://api-dashboard.search.brave.com/documentation/services/llm-context) |
 
-凭据保存后显示脱敏占位符，输入框留空保存会保留原 Key。清除 AI 凭据后，后续任务需要重新配置模型才能执行。获取模型列表、测试生成和测试检索会请求所配置的服务；生成和检索可能产生服务费用。
+Saved credentials appear as masked placeholders. Saving an empty input retains the existing key. After clearing AI credentials, configure a model again before subsequent tasks can run. Fetching model lists, testing generation, and testing search request the configured services; generation and search may incur service charges.
 
-## 创建计划与排期
+## Create plans and schedules
 
-进入“自动发帖”新建计划，填写每天篇数、时区、生效日期，以及关键词或内容提示词。新计划默认暂停，执行方式默认为“确认后排期”。默认时区为北京时间 `Asia/Shanghai`，也可填写其他 IANA 时区或 `UTC`。
+Open **Automation**, create a plan, and enter the daily post count, time zone, effective dates, and keywords or content prompt. New plans start paused, with **Schedule after approval** as the default execution mode. The default time zone is `Asia/Shanghai`; other IANA time zones and `UTC` are also accepted.
 
-“筛选 X 热帖生成”默认关闭。开启后可选择近 24 小时或近 7 天，设置最低点赞和最低浏览；默认阈值分别为 100 和 1000。符合筛选条件的原帖会作为写作来源，生成结果保留原帖作者、时间、互动量及链接，便于核对。
+**Generate from trending X posts** is off by default. When enabled, choose the last 24 hours or last 7 days, then set minimum likes and views. The defaults are 100 likes and 1000 views. Matching posts become writing sources. Generated results retain each source's author, publication time, engagement, and link for review.
 
-| 时间安排 | 行为 |
+| Timing option | Behavior |
 | --- | --- |
-| 指定时刻 | 按 `10:00, 15:00, 20:00` 这样的格式填写，每天篇数须与时刻数量一致。 |
-| 固定间隔 | 从时段开始时间起按设定分钟间隔排期，所有时刻须落在当天时段内。 |
-| 时段内随机 | 在时段内安排每天所需篇数，同时满足最短间隔；排期保存后刷新页面会保留时间。 |
+| Set times | Enter times such as `10:00, 15:00, 20:00`. Their count must match the daily post count. |
+| Fixed interval | Schedule from the start of the window at the configured interval in minutes. Every time must fall within that day's window. |
+| Random within a window | Schedule the daily post count within the window while respecting the minimum gap. Saved times remain the same after a page refresh. |
 
-“生成当日排期”用于查看所选日期的任务时间；“生成候选稿”会为所选日期的未来槽位取材、生成并保存候选正文。暂停计划也可使用这两个操作，不会因此启用计划。生成后的时间、正文与来源会保留，刷新后可继续查看和确认。
+**Create daily schedule** shows the task times for the selected date. **Generate candidates** researches, generates, and saves candidate text for future slots on that date. Both actions work while a plan is paused and do not enable it. Generated times, text, and sources are saved, so you can refresh the page and continue reviewing and approving them.
 
-队列按计划时区显示日期和时间。调整单条任务或确认候选稿时，输入框使用浏览器本地时间，系统会转换成实际时间；只能调整到原计划日期内的未来时刻。如需换日，切换队列日期并重新生成候选稿。尚未结束的任务可以手动跳过。
+The queue displays dates and times in the plan's time zone. When rescheduling a task or approving a candidate, the input uses the browser's local time zone and the system converts it to the actual instant. You can only choose a future time on the original plan date. To move to another date, change the queue date and generate candidates again. Tasks that have not finished can be skipped manually.
 
-服务正常运行时，启用的计划会在计划时间前 10 分钟开始检索和生成。自动发布任务超过计划时间 2 分钟仍未执行时会跳过，避免集中补发。暂停、修改或归档计划会使该计划尚未执行的自动任务失效；已经人工确认并加入发帖工作台的排期独立管理，暂停或归档计划不会撤销这些排期。需要停止已确认排期时，在发帖工作台的“待发送”中取消。发送结果待核对的任务不会自动重发。执行服务需要保持运行，浏览器可以关闭。
+While the service is running, enabled plans begin research and generation 10 minutes before the scheduled time. Automatic publishing tasks that remain unexecuted more than 2 minutes after their scheduled time are skipped to prevent a burst of catch-up posts. Pausing, editing, or archiving a plan invalidates its pending automatic tasks. Schedules already approved into Compose are managed independently; pausing or archiving the plan does not cancel them. Cancel confirmed schedules in Compose's sending queue when needed. Tasks whose sending outcome needs reconciliation are not automatically resent. The execution service must stay running; the browser can be closed.
 
-## 内容与发布方式
+## Content and publishing modes
 
-| 执行方式 | 行为 |
+| Execution mode | Behavior |
 | --- | --- |
-| 确认后排期（默认） | 生成候选稿，人工确认后进入发帖工作台的待发送队列。 |
-| 自动发布 | 检查通过后于计划时间发送，启用时需确认。 |
-| 仅生成草稿 | 将内容保留在自动发帖执行记录中，供预览查看。 |
+| Schedule after approval (default) | Generate candidates and add them to Compose's sending queue after manual approval. |
+| Publish automatically | Publish at the scheduled time after checks pass. Enabling this mode requires confirmation. |
+| Drafts only | Keep generated content in the automation execution history for preview. |
 
-默认流程是在所选日期点击“生成候选稿”，选择一条任务查看正文与来源，按需编辑正文和发送时间，再点击“确认加入待发送”。确认后的任务显示“已加入待发送”，重复确认不会产生第二条排期。点击“前往待发送”可打开工作台对应页签，在“查看预览”中核对完整正文及来源媒体。到达发送时间后，系统按正常发布排期处理；已发布内容可在发布记录中查看。
+The default workflow is to select a date, click **Generate candidates**, select a task to inspect its text and sources, edit the text and sending time as needed, and click **Approve and queue**. Approved tasks show **Queued**. Repeating approval does not create a second schedule. **Open sending queue** opens Compose's **Pending** tab, where **Preview** shows the full text and source media. At the scheduled time, the task follows the normal publishing workflow. Published content is available in the publishing history.
 
-来源图片和视频仅供取材预览，视频带播放控件，不自动播放。它们与编辑器上传的自有附件分开，不会自动重传原帖图片或视频。来源卡片保留作者、发布时间、互动量与原帖链接。
+Source images and videos are provided for research previews only. Videos have playback controls and do not autoplay. These references are separate from attachments uploaded in the editor; the system does not automatically re-upload the source post's images or videos. Source cards retain the author, publication time, engagement, and original link.
 
-候选稿中“生成时检查结果”记录原始生成内容的检查结果；修改正文后，确认时使用当前版本，并执行长度、链接和过滤规则检查。人工编辑后的内容不会被标注为已经重新通过 AI 复核。“仅生成草稿”保留的内容也不会自动加入工作台草稿箱。
+**Generation checks** records checks on the original generated content. After you edit the text, approval uses the current version and checks its length, links, and filter rules. Manually edited content is not labeled as having passed a new AI review. Content retained in **Drafts only** mode is not automatically added to Compose's draft box.
 
-“试运行”立即完成一次检索、生成和检查，始终不发布，也不占当天排期篇数。结果可能是草稿、跳过或失败，界面会显示原因。来源不足、命中限制、内容重复或服务异常时，本次任务会保留执行结果，不补写一条凑数。
+**Test run** immediately performs research, generation, and checks. It never publishes or consumes one of the day's scheduled slots. Its result can be a draft, a skipped task, or a failure, with the reason displayed. If sources are insufficient, restrictions are triggered, content is repetitive, or a service fails, the task retains that result instead of generating filler content.
 
-“内容与过滤规则”可设置语言、检索时间范围、最大加权长度、标签、正文链接、禁词、排除关键词和禁止话题。最大加权长度上限为 280，按网站现有发帖规则计算。生成后检查来源、长度、链接、过滤规则、表达风格，以及与近 7 天已发布内容的相似度；发布前还会复查。选中任务可查看正文、取材来源、检查结果和错误原因；选择任务本身不会发送帖子。
+**Content and filters** configures language, research time range, maximum weighted length, hashtags, body links, blocked words, excluded keywords, and prohibited topics. The maximum weighted length is 280, calculated using the workspace's publishing rules. After generation, checks cover sources, length, links, filters, writing style, and similarity to posts published in the last 7 days. Checks run again before publishing. Select a task to inspect the text, sources, check results, and failure reason. Selecting a task does not publish it.
 
-首次生成不合格时最多重写两次，仍不通过则跳过。最短间隔用于自动任务；执行前也查看账号近期发布记录，手动发帖保持即时发送。
+If the initial generation fails checks, the system attempts up to two rewrites, then skips the task if it still fails. The minimum gap applies to automatic tasks, and execution also checks the account's recent publishing history. Manual posts continue to send immediately.
 
-## 费用记录
+## Cost records
 
-检索、AI 生成、内容复查和 X 发布共用“费用与配额”中的总预算。系统设置的“调用费用估算”是单次请求的预算预留与记账金额，不新增费用上限。金额使用美元填写，后台换算为微美元。请按所用服务的计价调整估算；供应商实际账单以其控制台为准，系统记录的是配置后的估算费用。
+Research, AI generation, content review, and X publishing share the total budget in **Usage and budget**. **Estimated request cost** in Settings is the reservation and ledger amount for one request; it does not introduce another spending limit. Enter amounts in USD; the backend converts them to microdollars. Adjust estimates to the selected services' prices. Provider dashboards determine actual charges; the system records the configured estimates.

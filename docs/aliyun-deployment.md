@@ -1,42 +1,44 @@
-# 共用 Caddy 的阿里云部署
+# Alibaba Cloud deployment with shared Caddy
 
-本文以 `https://xpulse.example.com/x-pulse/` 为示例，说明如何把 X-Pulse 接入已有 Caddy 和 PostgreSQL 的 Ubuntu 主机。域名、端口与目录均为部署示例，需按自己的环境分配。完整 systemd、备份和权限配置见 [原生部署模板](../deploy/native/README.md)；独立 Docker 部署见 [Docker 部署说明](deployment.md)。
+[English](aliyun-deployment.md) | [简体中文](aliyun-deployment.zh-CN.md)
 
-## 资源规划
+This guide uses `https://xpulse.example.com/x-pulse/` to show how to add X-Pulse to an Ubuntu host that already runs Caddy and PostgreSQL. Domains, ports, and directories are examples; allocate them for your own environment. See the [native deployment template](../deploy/native/README.md) for complete systemd, backup, and permission settings, or the [Docker deployment guide](deployment.md) for a separate Docker stack.
 
-| 组件 | 示例分配 |
+## Resource allocation
+
+| Component | Example allocation |
 | --- | --- |
-| HTTPS | 共用 Caddy，保留 `/x-pulse` 前缀 |
+| HTTPS | Shared Caddy, preserving the `/x-pulse` prefix |
 | Web / API | `127.0.0.1:3210` / `127.0.0.1:4210` |
-| Redis | 独立 Redis 7 实例，`127.0.0.1:6381`，密码认证和 AOF |
-| PostgreSQL | 独立 `xpulse` 数据库及非超级用户角色 |
-| 程序 | `/opt/xpulse/releases/<Git提交号>`，`/opt/xpulse/current` 指向现行版本 |
-| 配置 / 数据 | `/etc/xpulse` / `/var/lib/xpulse` |
-| 后台服务 | `xpulse-api`、`xpulse-worker`、`xpulse-web`、`xpulse-redis` |
-| 备份 | `xpulse-backup.timer`；模板按服务器本地时间每日 03:20 后随机十分钟内执行，保留十四天 |
+| Redis | Separate Redis 7 instance at `127.0.0.1:6381`, with password authentication and AOF |
+| PostgreSQL | Separate `xpulse` database and a non-superuser role |
+| Application | `/opt/xpulse/releases/<Git-commit>`; `/opt/xpulse/current` points to the active release |
+| Configuration / data | `/etc/xpulse` / `/var/lib/xpulse` |
+| Services | `xpulse-api`, `xpulse-worker`, `xpulse-web`, `xpulse-redis` |
+| Backups | `xpulse-backup.timer`; the template runs daily at 03:20 in the server's local time, with up to ten minutes of random delay, retaining fourteen days |
 
-首次接入先检查已有端口、数据库连接数和内存余量。为应用创建独立系统用户和目录，按模板配置登录、会话、主密钥与 HTTPS 来源。先使用持久化 Mock 模式检查业务流程，再接入真实服务。
+Before the first deployment, check existing port use, database connection capacity, and available memory. Create a dedicated system user and directories, then configure login credentials, sessions, the master key, and the HTTPS origin using the templates. Check the workflows in persistent Mock mode before connecting live services.
 
-Caddy 在现有站点块中导入 [xpulse.caddy](../deploy/native/xpulse.caddy)，仅反代 Web；保留完整路径前缀。API、PostgreSQL 和 Redis 只监听私有地址。新增路由前保存并校验配置，再 reload Caddy。
+Import [xpulse.caddy](../deploy/native/xpulse.caddy) into the existing Caddy site block. Proxy only the Web service and preserve the complete path prefix. The API, PostgreSQL, and Redis listen only on private addresses. Save and validate the configuration before adding the route and reloading Caddy.
 
-## 发版
+## Release procedure
 
-1. 对同一提交完成 [测试流程](testing.md)。根路径浏览器测试与 `/x-pulse` 子路径测试需要分别构建，不能同时写入同一个 `.next` 目录。
-2. 保持工作区干净，运行 `node scripts/package-native.mjs <本地输出目录>`。该脚本通过 Docker 构建 Linux 发布包，默认路径为 `/x-pulse`，输出压缩包、SHA-256 和完整提交身份。
-3. 通过自己的受保护 SSH 通道上传到 `/opt/xpulse/incoming`，核对 SHA-256，再解压到新的提交目录。配置、主密钥和媒体保留在程序目录之外。
-4. 暂停备份 timer 并确认备份任务结束，停止本应用写入服务。执行一致备份和兼容迁移后，原子切换 `current`，启动并检查各服务，然后恢复 timer。详细顺序见原生部署模板。
-5. 从公网读取 `/x-pulse/release.json`，核对完整提交号和 `sourceDirty=false`；检查登录、六个业务页、深层刷新、图片预览、草稿、排期与退出，同时检查主机上原有应用的入口。
+1. Complete the [test procedure](testing.md) for the same commit. Root-path and `/x-pulse` browser tests require separate builds and must not write to the same `.next` directory simultaneously.
+2. Keep the working tree clean and run `node scripts/package-native.mjs <local-output-directory>`. The script builds a Linux release through Docker, uses `/x-pulse` by default, and outputs an archive, SHA-256 checksum, and complete commit identity.
+3. Upload through your protected SSH channel to `/opt/xpulse/incoming`, verify SHA-256, and extract into a new commit directory. Keep configuration, the master key, and media outside the program directory.
+4. Pause the backup timer, confirm the backup task has finished, and stop this application's write services. Take a consistent backup, apply compatible migrations, atomically switch `current`, start and check each service, and resume the timer. The native deployment template gives the detailed sequence.
+5. Read `/x-pulse/release.json` from the public endpoint and verify the full commit ID and `sourceDirty=false`. Check login, all six business pages, deep-link refreshes, image previews, drafts, schedules, and logout. Also check the entry points of other applications already on the host.
 
-`/health` 仅表示 API 进程存活。上线验收还需要实际业务请求、Worker 状态、日志及数据库/Redis 连通性检查。GitHub 推送和服务器发版是两个独立步骤。
+`/health` indicates only that the API process is alive. Acceptance also requires real application requests, Worker status, logs, and database/Redis connectivity checks. Pushing to GitHub and releasing to a server are separate steps.
 
-## 真实服务与网络
+## Live services and networking
 
-真实授权、发布、AI 生成和检索均由服务器发起。部署主机需要访问所配置供应商；管理员浏览器可以访问 X，并不代表服务器也可以访问。配置步骤见 [OAuth 2.0 说明](x-oauth2.md) 和 [自动发帖说明](automation.md)。
+The server initiates live authorization, publishing, AI generation, and search requests. The deployment host must reach the configured providers; an administrator's browser reaching X does not establish that the server can reach it. See [OAuth 2.0 configuration](x-oauth2.md) and [automated posting](automation.md).
 
-将账号凭据存入受保护的环境文件或应用加密设置；不要提交运行配置、初始密码、备份、业务数据或部署日志。主密钥需独立备份，丢失后无法解密已有凭据。
+Store account credentials in protected environment files or the application's encrypted settings. Do not commit runtime configuration, initial passwords, backups, business data, or deployment logs. Back up the master key separately; existing credentials cannot be decrypted if it is lost.
 
-## 回退
+## Rollback
 
-更新前记录 `readlink -f /opt/xpulse/current`。确认旧版本兼容当前数据库后，将本应用 `current` 切回原版本，重启 API、Worker 和 Web。图片、配置和发布后的业务数据保留；代码回退不覆盖数据库。
+Before upgrading, record `readlink -f /opt/xpulse/current`. Once you have confirmed that the old version is compatible with the current database, switch this application's `current` back to that release and restart the API, Worker, and Web services. Preserve images, configuration, and business data added after deployment; rolling back code does not replace the database.
 
-首次接入失败时移除本应用的 Caddy 导入并恢复此前配置，再校验和 reload。数据库恢复先在独立空库演练，再确定正式切换方案。
+If initial integration fails, remove this application's Caddy import, restore the previous configuration, validate it, and reload. Rehearse database restoration in a separate empty database before deciding on the production cutover.

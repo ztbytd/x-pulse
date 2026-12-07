@@ -4,7 +4,7 @@
 
 搜索和收藏帖子、预览与编辑图文、定时发布，并根据网页或 X 来源生成候选稿。所有收费调用共用费用账本，在请求前预留估算费用。
 
-[English](../README.md) · [部署说明](deployment.md) · [自动发帖](automation.md) · [参与开发](../CONTRIBUTING.md) · [安全问题](../SECURITY.md)
+[English](../README.md) · [部署说明](deployment.zh-CN.md) · [自动发帖](automation.zh-CN.md) · [参与开发](../CONTRIBUTING.md) · [安全问题](../SECURITY.md)
 
 ## 功能
 
@@ -59,9 +59,9 @@ API 与 Worker 必须共用数据库、Redis、`UPLOAD_DIR`、`MASTER_KEY` 和�
 
 1. 运行 `pnpm auth:hash` 生成密码哈希，配置 `ADMIN_USERNAME`、`ADMIN_PASSWORD_HASH`、`SESSION_SECRET` 和 `ADMIN_TOKEN`。
 2. 将 `MASTER_KEY` 设置为随机的 **64 位十六进制字符串**，用于凭据加密。主密钥应与数据库分开安全备份。
-3. 公网部署使用 HTTPS、`COOKIE_SECURE=true` 和明确的 `ALLOWED_WEB_ORIGINS`。仅监听本机的 HTTP 环境可显式设置 `LOCAL_LIVE_HTTP=true`，配置要求见[部署说明](deployment.md)。
+3. 公网部署使用 HTTPS、`COOKIE_SECURE=true` 和明确的 `ALLOWED_WEB_ORIGINS`。仅监听本机的 HTTP 环境可显式设置 `LOCAL_LIVE_HTTP=true`，配置要求见[部署说明](deployment.zh-CN.md)。
 4. 填写 `.env` 中所有必需的调用费用估算，设置 `MOCK_MODE=false`、`STORAGE_MODE=persistent`。
-5. 在系统设置保存 **TwitterAPI.io** 读取 Key，并通过 **OAuth 2.0** 连接 X 账号，见 [X OAuth 配置](x-oauth2.md)。旧应用的 OAuth 1.0a 凭据保留兼容。
+5. 在系统设置保存 **TwitterAPI.io** 读取 Key，并通过 **OAuth 2.0** 连接 X 账号，见 [X OAuth 配置](x-oauth2.zh-CN.md)。旧应用的 OAuth 1.0a 凭据保留兼容。
 6. 使用 AI 时，填写 **OpenAI 兼容**的模型地址、Key 和模型名。网页取材支持 **DeepSeek Search、Tavily、Exa、Brave**；X 热帖取材使用读取 Key，无需网页检索服务。
 
 只需为实际使用的流程配置相应凭据。缺少凭据时，对应操作会被阻止。连接测试、生成测试会请求上游服务，可能产生费用，使用前应配置费用估算。
@@ -76,7 +76,7 @@ API 与 Worker 必须共用数据库、Redis、`UPLOAD_DIR`、`MASTER_KEY` 和�
 - 已确认的普通发布排期独立运行。暂停或归档计划会停止其后续自动任务；已确认排期需在工作台单独取消。
 - 发布使用持久化幂等标识。`uncertain` 表示结果待核对，`partial` 表示主帖已发出而回复待核对；这两类结果不会自动重发主帖。
 
-时间安排、过滤、复核和重试规则见[自动发帖说明](automation.md)。
+时间安排、过滤、复核和重试规则见[自动发帖说明](automation.zh-CN.md)。
 
 ## 范围与费用
 
@@ -105,11 +105,25 @@ pnpm smoke
 pnpm test:e2e
 ```
 
-集成测试需要 PostgreSQL、Redis。浏览器测试使用生产构建；Windows 优先使用已安装的 Chrome，其他环境可运行 `pnpm exec playwright install --with-deps chromium` 安装浏览器。测试使用隔离数据和上游测试替身，准备步骤与已有验证结果见[测试记录](testing.md)。
+集成测试需要 PostgreSQL、Redis。浏览器测试使用生产构建；Windows 优先使用已安装的 Chrome，其他环境可运行 `pnpm exec playwright install --with-deps chromium` 安装浏览器。测试使用隔离数据和上游测试替身，准备步骤与已有验证结果见[测试记录](testing.zh-CN.md)。
 
 单独的 `pnpm test:subpath` 测试需要以 `NEXT_PUBLIC_BASE_PATH=/x-pulse` 构建 Web。PowerShell 先运行 `$env:NEXT_PUBLIC_BASE_PATH='/x-pulse'` 再执行 `pnpm build:web`；POSIX Shell 可执行 `NEXT_PUBLIC_BASE_PATH=/x-pulse pnpm build:web`。恢复根路径测试前，移除该变量并重新构建。
 
-生产 Compose 包含 Web、API、Worker、PostgreSQL、Redis、Nginx HTTPS 和备份服务。详见[部署说明](deployment.md)及 [Caddy 共享主机示例](aliyun-deployment.md)。子路径部署需要设置 `NEXT_PUBLIC_BASE_PATH` 后重新构建，并匹配 Cookie 和 OAuth 路径。
+生产 Compose 包含 Web、API、Worker、PostgreSQL、Redis、Nginx HTTPS 和备份服务。详见[部署说明](deployment.zh-CN.md)及 [Caddy 共享主机示例](aliyun-deployment.zh-CN.md)。子路径部署需要设置 `NEXT_PUBLIC_BASE_PATH` 后重新构建，并匹配 Cookie 和 OAuth 路径。
+
+## 文档
+
+| 指南 | 简体中文 | English |
+| --- | --- | --- |
+| Docker 部署 | [阅读](deployment.zh-CN.md) | [Read](deployment.md) |
+| 原生 / systemd 部署 | [阅读](../deploy/native/README.zh-CN.md) | [Read](../deploy/native/README.md) |
+| 共用 Caddy 主机 | [阅读](aliyun-deployment.zh-CN.md) | [Read](aliyun-deployment.md) |
+| 自动发帖 | [阅读](automation.zh-CN.md) | [Read](automation.md) |
+| X OAuth 2.0 | [阅读](x-oauth2.zh-CN.md) | [Read](x-oauth2.md) |
+| 测试 | [阅读](testing.zh-CN.md) | [Read](testing.md) |
+| 实施说明 | [阅读](implementation.zh-CN.md) | [Read](implementation.md) |
+| 国际化 | [阅读](i18n.zh-CN.md) | [Read](i18n.md) |
+| 原始设计（历史） | [阅读](x-pulse-plan.zh-CN.md) | [Read](x-pulse-plan.md) |
 
 ## 目录
 
@@ -123,7 +137,7 @@ pnpm test:e2e
 | `packages/scheduler` | 定时发布、专题巡检、BullMQ 与内存队列 |
 | `scripts`、`deploy`、`e2e` | 本地工具、部署配置和浏览器验证 |
 
-另见[实施说明](implementation.md)、[国际化说明](i18n.md)和[原始设计](x-pulse-plan.md)。原始设计保留初始需求，实际行为以当前代码与现行说明为准。
+另见[实施说明](implementation.zh-CN.md)、[国际化说明](i18n.zh-CN.md)和[原始设计](x-pulse-plan.zh-CN.md)。原始设计保留初始需求，实际行为以当前代码与现行说明为准。
 
 ## 许可证
 

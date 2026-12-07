@@ -1,85 +1,87 @@
-# Docker 生产部署
+# Docker production deployment
 
-仓库提供 API、独立 Worker、Next.js、PostgreSQL、Redis、Nginx、每日备份和可选证书续签服务。对外只开放 HTTP/HTTPS；数据库、Redis 和 API 不映射主机端口。先以 Mock 模式验收，再配置真实账号及核实费率。
+[English](deployment.md) | [简体中文](deployment.zh-CN.md)
 
-## 配置
+The repository provides an API, a separate Worker, Next.js, PostgreSQL, Redis, Nginx, daily backups, and optional certificate renewal. Only HTTP/HTTPS are exposed; the database, Redis, and API do not publish host ports. Validate the deployment in Mock mode before configuring live accounts and checking their rates.
 
-在仓库根目录复制 `.env.production.example` 为 `.env.production`，填写：
+## Configuration
 
-- `PUBLIC_HOST`：仅域名，例如 `xpulse.example.com`；`PUBLIC_ORIGIN`：完整 HTTPS 来源。
-- `ALLOWED_WEB_ORIGINS`：与公开来源一致；保留 `COOKIE_SECURE=true`。
-- `ADMIN_USERNAME`、`ADMIN_PASSWORD_HASH`：密码通过 `pnpm auth:hash` 从隐藏输入生成 bcrypt 哈希。密码 UTF-8 编码最多 72 字节。
-- `SESSION_SECRET`、`ADMIN_TOKEN`：分别生成至少 32 字符的随机值；`MASTER_KEY` 为 32 随机字节的 64 位十六进制串。
-- `POSTGRES_PASSWORD`：随机 URL 安全密码，仅字母、数字、下划线、连字符。
-- `TLS_DIRECTORY`：主机上的绝对路径，内含 `fullchain.pem` 和 `privkey.pem`。
+Copy `.env.production.example` to `.env.production` in the repository root and configure:
 
-在 Compose 的 env 文件中，用单引号包裹 bcrypt 哈希，保留其中的 `$`，例如 `ADMIN_PASSWORD_HASH='$2b$10$…'`。不要将配置或密钥提交到仓库。主密钥需独立安全备份；丢失后不能解密已保存凭据。
+- `PUBLIC_HOST`: a hostname only, such as `xpulse.example.com`; `PUBLIC_ORIGIN`: the full HTTPS origin.
+- `ALLOWED_WEB_ORIGINS`: the same public origin; keep `COOKIE_SECURE=true`.
+- `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`: run `pnpm auth:hash` to generate a bcrypt hash from hidden password input. The password is limited to 72 UTF-8 bytes.
+- `SESSION_SECRET`, `ADMIN_TOKEN`: generate a separate random value of at least 32 characters for each; `MASTER_KEY` is 32 random bytes encoded as 64 hexadecimal characters.
+- `POSTGRES_PASSWORD`: a random URL-safe password containing only letters, digits, underscores, and hyphens.
+- `TLS_DIRECTORY`: an absolute host path containing `fullchain.pem` and `privkey.pem`.
 
-`openssl rand -hex 32` 可生成主密钥、会话密钥或管理员 token。使用不同随机值，不要复用。
+In the Compose env file, put the bcrypt hash in single quotes to preserve its `$` characters, for example `ADMIN_PASSWORD_HASH='$2b$10$…'`. Do not commit configuration or keys. Back up the master key separately and securely; saved credentials cannot be decrypted if it is lost.
 
-## 首次获取 HTTPS 证书
+Use `openssl rand -hex 32` to generate a master key, session secret, or administrator token. Generate a different value for each purpose.
 
-如果已有由外部系统管理的证书，将完整证书链与私钥放到 `TLS_DIRECTORY`，由该系统负责续期。更新文件后执行 `docker compose --env-file .env.production -f compose.production.yaml exec nginx nginx -s reload`。
+## Obtain the initial HTTPS certificate
 
-如果使用本配置中的 Let's Encrypt 续签服务，首次签发也必须写入其 `letsencrypt` 命名卷。先将域名 DNS 指向主机、开放 80/443，创建 `TLS_DIRECTORY`，在 Nginx 尚未占用 80 端口时执行下面命令，替换域名和邮箱。签发会向 Let's Encrypt 提交域名和邮箱，并接受其服务条款。
+If another system already manages your certificate, put the full certificate chain and private key in `TLS_DIRECTORY` and let that system handle renewal. After updating the files, run `docker compose --env-file .env.production -f compose.production.yaml exec nginx nginx -s reload`.
+
+If you use the included Let's Encrypt renewal service, the initial certificate must also be written into its `letsencrypt` named volume. Point the domain's DNS at the host, open ports 80/443, and create `TLS_DIRECTORY`. Before Nginx occupies port 80, run the commands below with your domain and email address. Issuance submits the domain and email address to Let's Encrypt and accepts its terms of service.
 
 ```sh
 docker compose --env-file .env.production -f compose.production.yaml run --rm --no-deps -p 80:80 --entrypoint certbot certbot certonly --standalone --cert-name xpulse.example.com -d xpulse.example.com --email you@example.com --agree-tos --no-eff-email
 docker compose --env-file .env.production -f compose.production.yaml run --rm --no-deps --entrypoint /bin/sh certbot /opt/x-pulse/sync-certificate.sh
 ```
 
-`--cert-name` 必须与 `PUBLIC_HOST` 一致。仅提供两份 PEM 文件不会建立 Certbot 的续签记录。已有 Let's Encrypt 存储需完整导入 `letsencrypt` 卷，包含 `live`、`archive` 和 `renewal`。
+`--cert-name` must match `PUBLIC_HOST`. Supplying two PEM files alone does not create Certbot's renewal records. To reuse existing Let's Encrypt storage, import its complete contents into the `letsencrypt` volume, including `live`, `archive`, and `renewal`.
 
-## 构建与启动
+## Build and start
 
 ```sh
 docker compose --env-file .env.production -f compose.production.yaml up -d --build --wait
 docker compose --env-file .env.production -f compose.production.yaml ps
 ```
 
-迁移容器先执行仓库中的版本化数据库迁移，成功后 API 才会启动。Worker 使用相同数据库、Redis、上传卷和配置。它负责排期执行、队列恢复、关键词巡检与自动发帖，必须持续运行。
+The migration container applies the repository's versioned database migrations before the API starts. The Worker uses the same database, Redis, uploads volume, and configuration. It must remain running to execute scheduled posts, recover queues, monitor keywords, and run automated posting.
 
-启用本配置管理的证书续签：
+Enable certificate renewal managed by this configuration:
 
 ```sh
 docker compose --env-file .env.production -f compose.production.yaml --profile tls-renew up -d
 docker compose --env-file .env.production -f compose.production.yaml run --rm --no-deps --entrypoint certbot certbot renew --dry-run --webroot -w /var/www/certbot
 ```
 
-续签服务每 12 小时检查；Nginx 每小时校验并重新载入证书。HTTP 自动跳转 HTTPS。容器 JSON 日志每文件 10 MB，保留五份。
+The renewal service checks every 12 hours; Nginx validates and reloads certificates hourly. HTTP redirects to HTTPS. Container JSON logs are limited to 10 MB per file, with five files retained.
 
-升级代码后再次运行 `up -d --build --wait`。Nginx 使用 Docker DNS，Web 容器地址改变后会自动重新解析。单机命名卷保留数据库、队列和图片；`down` 不删除数据。不要对生产项目使用 `down -v`。
+After upgrading the code, run `up -d --build --wait` again. Nginx uses Docker DNS and resolves the Web container again when its address changes. Single-host named volumes retain the database, queues, and images; `down` does not delete that data. Do not use `down -v` on a production project.
 
-## 启用真实调用
+## Enable live calls
 
-保持持久化模式与 HTTPS 鉴权配置，设置 `MOCK_MODE=false`。明确填写读取、趋势、文本、URL、图片上传、ALT 的单次费用估算。图片上传和 ALT 允许明确填写 `0`，前提是已核实账号费率。测试连接另需填写对应 `READ_CONNECTION_COST_MICROS`、`X_CONNECTION_COST_MICROS`。
+Keep persistent storage and HTTPS authentication configured, then set `MOCK_MODE=false`. Explicitly configure the per-call cost estimates for reads, trends, text posts, posts containing URLs, image uploads, and ALT metadata. Image upload and ALT rates may explicitly be `0` if that matches your verified account rates. Connection tests also require the corresponding `READ_CONNECTION_COST_MICROS` and `X_CONNECTION_COST_MICROS`.
 
-凭据可从环境变量读取，也可登录设置页后通过 AES-256-GCM 加密保存。真实模式允许先启动工作台再填写凭据；缺少凭据时在收费调用之前拒绝操作。清除凭据会记录停用状态，环境变量中的旧凭据不会自动恢复。一次发布固定使用启动时的凭据快照；更新作用于后续发布。
+Credentials can come from environment variables or be saved through the settings page with AES-256-GCM encryption. Live mode lets you start the workspace before entering credentials; operations with missing credentials are rejected before a paid call. Clearing credentials records a disabled state, so old environment credentials do not automatically return. Each publish operation keeps the credential snapshot taken when it started; updates apply to later operations.
 
-Mock 与真实缓存、草稿、收藏、关键词、排期和发布任务隔离。预算账本为共享总上限，切换模式不会绕过已有预留。费用是按配置计出的保守估算，不代表上游账单；未知响应保留已尝试步骤的费用敞口。先进行一次小额读取和文本发布，核对上游控制台后再开启长期巡检。
+Mock and live caches, drafts, bookmarks, keywords, schedules, and publish tasks are isolated. The budget ledger enforces a shared total limit; switching modes does not bypass existing reservations. Costs are conservative estimates calculated from configuration rather than supplier invoices; unknown responses retain exposure for attempted steps. Start with a small read and text post, check the supplier console, and then enable ongoing monitoring.
 
-## 备份与恢复
+## Backup and restore
 
-备份容器每天 UTC 02:00 执行压缩的 `pg_dump`，校验 gzip 后保留 14 天。手动备份：
+The backup container creates a compressed `pg_dump` daily at 02:00 UTC, validates the gzip archive, and retains backups for 14 days. To back up manually:
 
 ```sh
 docker compose --env-file .env.production -f compose.production.yaml exec backup /bin/sh /opt/x-pulse/backup.sh
 docker compose --env-file .env.production -f compose.production.yaml exec backup ls -lh /backups
 ```
 
-数据库备份位于 `backups` 命名卷。定期复制到异地主机，并单独备份 `uploads` 卷、TLS 及主密钥。只有数据库备份不能恢复图片文件。Redis AOF 用于队列持久化；数据库中的未终结排期可在队列丢失后重新投递。
+Database backups are stored in the `backups` named volume. Copy them regularly to a separate host, and back up the `uploads` volume, TLS files, and master key separately. A database backup alone cannot restore image files. Redis AOF persists the queue; unfinished schedules in the database can be enqueued again if the queue is lost.
 
-恢复时先停止 API 与 Worker，再将备份导入一个新建的空数据库。Linux 主机示例（替换备份路径）：
+Stop the API and Worker before restoring a backup into a newly created empty database. Example for a Linux host; replace the backup path:
 
 ```sh
 gzip -t xpulse-YYYYMMDDTHHMMSSZ.sql.gz
 gzip -dc xpulse-YYYYMMDDTHHMMSSZ.sql.gz | docker compose --env-file .env.production -f compose.production.yaml exec -T postgres sh -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
-不要向已有业务数据的库直接导入。恢复后先用相同 `MASTER_KEY` 校验凭据、图片与排期，再恢复服务。结果未知的发布不自动重发，需先核对 X 账号记录。
+Do not import directly into a database that already contains business data. After restoring, use the same `MASTER_KEY` to verify credentials, images, and schedules before resuming services. Publish operations with unknown outcomes are not automatically resent; check the X account's records first.
 
-## 故障检查
+## Troubleshooting
 
-使用 `docker compose --env-file .env.production -f compose.production.yaml logs --tail=100 api worker web nginx backup` 查看近期日志。登录异常先核对公开来源、HTTPS 和 Secure Cookie；Worker 未执行时核对进程、Redis 和排期状态。生产配置不会回显原始上游错误或密钥。
+Run `docker compose --env-file .env.production -f compose.production.yaml logs --tail=100 api worker web nginx backup` to inspect recent logs. For login problems, check the public origin, HTTPS, and Secure cookies first. If the Worker is not executing, check its process, Redis, and schedule states. Production configuration does not return raw upstream errors or keys.
 
-隔离生产编排验收的命令和条件见 [测试与验证](testing.md)。部署后核对自己的域名、证书、网络、账号权限和实际供应商费用。
+See [Testing and verification](testing.md) for the commands and conditions for isolated production-stack acceptance tests. After deployment, verify your own domain, certificate, network, account permissions, and actual supplier charges.

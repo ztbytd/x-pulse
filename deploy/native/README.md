@@ -1,77 +1,79 @@
-# Ubuntu 24 原生部署模板
+# Ubuntu 24 native deployment template
 
-本目录用于已有 Caddy、PostgreSQL 16 的 Ubuntu x86_64 主机。Web、API、Worker 与专用 Redis 均以 `xpulse` 用户运行。Caddy 只反代 `127.0.0.1:3210`；Next 的同源代理连接 `127.0.0.1:4210`，API 和 Worker 使用 `127.0.0.1:6381` 的 Redis。无需新增 Docker、Nginx 或另一套证书服务。
+[English](README.md) | [简体中文](README.zh-CN.md)
 
-## 目录与构建
+This directory targets Ubuntu x86_64 hosts that already run Caddy and PostgreSQL 16. Web, API, Worker, and the dedicated Redis instance all run as the `xpulse` user. Caddy proxies only `127.0.0.1:3210`; Next's same-origin proxy connects to `127.0.0.1:4210`, and API/Worker use Redis at `127.0.0.1:6381`. No additional Docker, Nginx, or certificate service is required on the deployment host.
+
+## Directories and builds
 
 ```text
-/opt/xpulse/runtime/node/                 独立 Node 24，bin/node 为固定入口
-/opt/xpulse/runtime/redis/bin/            独立 redis-server、redis-cli 二进制
-/opt/xpulse/releases/<sha>/               Linux 构建产物、workspace 依赖、迁移
-/opt/xpulse/current -> releases/<sha>     当前版本
-/etc/xpulse/xpulse.env                    API、Worker、备份环境变量
-/etc/xpulse/web.env                       Web 环境变量，不含密钥
-/etc/xpulse/redis.conf                    专用 Redis 配置，包含密码
-/var/lib/xpulse/uploads/                  媒体文件及 metadata，API/Worker 共享
-/var/lib/xpulse/next-cache/               Next 运行缓存
+/opt/xpulse/runtime/node/                 Private Node 24; bin/node is the fixed entry point
+/opt/xpulse/runtime/redis/bin/            Private redis-server and redis-cli binaries
+/opt/xpulse/releases/<sha>/               Linux build, workspace dependencies, migrations
+/opt/xpulse/current -> releases/<sha>     Active release
+/etc/xpulse/xpulse.env                    API, Worker, and backup environment variables
+/etc/xpulse/web.env                       Web environment variables; no secrets
+/etc/xpulse/redis.conf                    Dedicated Redis configuration, including its password
+/var/lib/xpulse/uploads/                  Media and metadata shared by API/Worker
+/var/lib/xpulse/next-cache/               Next runtime cache
 /var/lib/xpulse/redis/                    Redis AOF/RDB
-/var/backups/xpulse/                      数据库及媒体备份
+/var/backups/xpulse/                      Database and media backups
 ```
 
-由管理员创建不可登录的系统用户 `xpulse`，代码与私有 Node、Redis 二进制由 root 所有且可供 xpulse 读取执行。创建数据及备份目录并设置 `xpulse:xpulse`、`0700`；配置目录使用 `root:xpulse`、`0750`，三个配置文件使用 `root:xpulse`、`0640`。确认 PostgreSQL 16 客户端、Bash、tar、gzip、util-linux 已存在。不安装或停用系统 Redis，也不需要全局 Node；私有 Redis 二进制应核对版本、来源及本机动态库兼容性。
+An administrator creates the `xpulse` system user without interactive login. Code and private Node/Redis binaries are owned by root and readable/executable by xpulse. Create data and backup directories with ownership `xpulse:xpulse` and mode `0700`; use `root:xpulse` and `0750` for the configuration directory, and `root:xpulse` with `0640` for the three configuration files. Confirm that the PostgreSQL 16 client, Bash, tar, gzip, and util-linux are installed. There is no need to install or stop the system Redis service or install global Node. Check the private Redis binaries' version, source, and compatibility with the host's shared libraries.
 
-在 Linux 构建，按锁文件安装依赖后依次执行 `pnpm db:generate`、`pnpm build`；子路径部署在构建时设置 `NEXT_PUBLIC_BASE_PATH=/x-pulse`。迁移时显式加载生产 `DATABASE_URL` 后执行 `pnpm db:migrate`。Prisma CLI 是开发依赖，生成和迁移前不要删除。Next 当前不是 standalone，发布包须保留 workspace 依赖和 `apps/web/.next`；不要上传 Windows `node_modules`、根 `.env` 或 `apps/web/.env*`。
+Build on Linux. Install dependencies from the lockfile, then run `pnpm db:generate` and `pnpm build`. For a subpath deployment, set `NEXT_PUBLIC_BASE_PATH=/x-pulse` at build time. Explicitly load the production `DATABASE_URL` before running `pnpm db:migrate`. Prisma CLI is a development dependency; do not remove it before generation and migration. Next does not currently use standalone output, so release archives must retain workspace dependencies and `apps/web/.next`. Do not upload Windows `node_modules`, the root `.env`, or `apps/web/.env*`.
 
-每个版本发布前，将 `apps/web/.next/cache` 迁移或清空后替换为指向 `/var/lib/xpulse/next-cache` 的符号链接。服务只能写上述持久目录，不能修改版本代码。
+Before activating each release, move or clear `apps/web/.next/cache`, then replace it with a symlink to `/var/lib/xpulse/next-cache`. Services may write only to the persistent directories above, not to release code.
 
-已提交并测试的干净工作区可运行 `node scripts/package-native.mjs <打包输出目录>`。该命令在本地 Docker 中构建 Linux 发布包，写入完整 Git 提交号、构建时间和路径前缀，输出归档及 `.sha256` 校验文件；默认前缀为 `/x-pulse`。上传后先校验 SHA-256，再解压到对应提交目录。此流程不依赖 GitHub Actions。
+From a clean, committed, tested working tree, run `node scripts/package-native.mjs <package-output-directory>`. This command builds a Linux archive in local Docker, records the full Git commit, build time, and path prefix, and outputs an archive and `.sha256` checksum file. The default prefix is `/x-pulse`. After uploading, verify SHA-256 before extracting into the matching commit directory. This flow does not depend on GitHub Actions.
 
-## 环境变量
+## Environment variables
 
-`web.env` 仅包含：
+`web.env` contains only:
 
 ```ini
 API_BASE_URL=http://127.0.0.1:4210
 NEXT_PUBLIC_BASE_PATH=/x-pulse
 ```
 
-`xpulse.env` 至少配置以下值，示例中的占位符必须替换。EnvironmentFile 不是 shell 脚本，不写 `export`、变量替换或命令替换；密码 URI 使用 URL 编码。bcrypt 的 `$` 在此文件中保持字面值。
+Configure at least the following in `xpulse.env`, replacing every placeholder. An EnvironmentFile is not a shell script: do not use `export`, variable expansion, or command substitution. URL-encode passwords in URIs. Keep bcrypt's `$` characters literal in this file.
 
 ```ini
 HOST=127.0.0.1
 PORT=4210
 STORAGE_MODE=persistent
 MOCK_MODE=true
-DATABASE_URL=postgresql://xpulse:<URL编码后的密码>@127.0.0.1:5432/xpulse?schema=public
+DATABASE_URL=postgresql://xpulse:<URL-encoded-password>@127.0.0.1:5432/xpulse?schema=public
 DATABASE_POOL_MAX=4
-REDIS_URL=redis://:<URL编码后的密码>@127.0.0.1:6381/0
+REDIS_URL=redis://:<URL-encoded-password>@127.0.0.1:6381/0
 UPLOAD_DIR=/var/lib/xpulse/uploads
-ADMIN_USERNAME=<管理员名>
-ADMIN_PASSWORD_HASH=<bcrypt哈希>
-ADMIN_TOKEN=<至少32字符随机值>
-SESSION_SECRET=<至少32字符随机值>
-MASTER_KEY=<固定64位十六进制密钥>
+ADMIN_USERNAME=<administrator-name>
+ADMIN_PASSWORD_HASH=<bcrypt-hash>
+ADMIN_TOKEN=<random-value-at-least-32-characters>
+SESSION_SECRET=<random-value-at-least-32-characters>
+MASTER_KEY=<fixed-64-character-hexadecimal-key>
 COOKIE_SECURE=true
 COOKIE_PATH=/x-pulse
-ALLOWED_WEB_ORIGINS=https://<实际域名>
-X_OAUTH2_REDIRECT_URI=https://<实际域名>/x-pulse/oauth/x/callback
+ALLOWED_WEB_ORIGINS=https://<actual-domain>
+X_OAUTH2_REDIRECT_URI=https://<actual-domain>/x-pulse/oauth/x/callback
 MONTHLY_BUDGET_USD=10
 CACHE_TTL_SECONDS=900
 BACKUP_DIR=/var/backups/xpulse
 BACKUP_RETENTION_DAYS=14
 ```
 
-即使先用 Mock，也配置正式登录，避免公开域名启用本地演示账号。`MOCK_MODE=false` 时，另外填入已核实的 `READ_PAGE_COST_MICROS`、`TRENDS_REQUEST_COST_MICROS`、`X_TEXT_COST_MICROS`、`X_URL_COST_MICROS`、`X_MEDIA_UPLOAD_COST_MICROS`、`X_MEDIA_METADATA_COST_MICROS`。上游凭据可通过应用设置加密保存。API/Worker 必须使用同一 MASTER_KEY、PG、Redis、UPLOAD_DIR；已有数据库偏好优先于预算和缓存的环境默认值。
+Configure production login credentials even if you start in Mock mode, so a public domain does not enable the local demo account. With `MOCK_MODE=false`, also provide verified `READ_PAGE_COST_MICROS`, `TRENDS_REQUEST_COST_MICROS`, `X_TEXT_COST_MICROS`, `X_URL_COST_MICROS`, `X_MEDIA_UPLOAD_COST_MICROS`, and `X_MEDIA_METADATA_COST_MICROS`. Upstream credentials can be saved with encryption through application settings. API/Worker must use the same MASTER_KEY, PostgreSQL, Redis, and UPLOAD_DIR. Existing database preferences take precedence over the budget and cache environment defaults.
 
-PostgreSQL 复用既有实例，仅新建 `xpulse` 数据库与非超级用户 `xpulse` role；迁移权限限制在此库。设置 `DATABASE_POOL_MAX=4` 后，API、Worker 各最多 4 个池连接，总计最多 8 个，另为迁移、备份及其他应用留余量；不配置时每个池默认上限为 10。
+Reuse the existing PostgreSQL instance and create only a separate `xpulse` database and non-superuser `xpulse` role. Limit migration privileges to this database. With `DATABASE_POOL_MAX=4`, API and Worker each use at most 4 pool connections, or 8 total; leave additional capacity for migrations, backups, and other applications. Without configuration, each pool defaults to 10 connections.
 
-`redis.conf` 由管理员生成，不提交密码。至少设置：
+The administrator creates `redis.conf`; do not commit its password. Configure at least:
 
 ```conf
 bind 127.0.0.1
 protected-mode yes
 port 6381
-requirepass <随机密码>
+requirepass <random-password>
 dir /var/lib/xpulse/redis
 pidfile /run/xpulse-redis/redis.pid
 appendonly yes
@@ -83,15 +85,15 @@ supervised no
 logfile ""
 ```
 
-`maxmemory` 是 Redis 数据内存限制，不等于进程 RSS 上限；AOF 重写也需要额外内存。服务使用固定缓存和 BullMQ 前缀，因此此实例不得与另一个 X-Pulse 部署共用同一逻辑 DB。仅允许 loopback 访问，不改动既有应用的 Redis 配置。
+`maxmemory` limits Redis data memory rather than the process's RSS; AOF rewriting also needs additional memory. The services use fixed cache and BullMQ prefixes, so this instance must not share a logical database with another X-Pulse deployment. Allow loopback access only, and keep existing applications' Redis configurations separate.
 
-Redis 服务使用私有二进制及 `Type=simple`，不要求二进制编译 libsystemd 通知支持。停止时由 systemd 发送 SIGTERM，等待 Redis 完成持久化退出；不通过带密码的 redis-cli 命令行关闭。无需执行 apt/dpkg 或操作系统默认 Redis 服务。
+The Redis service uses private binaries and `Type=simple`, so the binaries do not need libsystemd notification support. On shutdown, systemd sends SIGTERM and waits for Redis to persist and exit. It does not shut down Redis through a redis-cli command line containing the password. There is no need to run apt/dpkg or operate the default OS Redis service.
 
-API/Worker 使用 `Wants`、`After` 拉起 Redis，不绑定其进程存活；短暂 Redis 重启由客户端重连或应用失败重启恢复，避免依赖停止把应用永久留在 stopped 状态。
+API/Worker use `Wants` and `After` to start Redis, without binding their lifetime to its process. Brief Redis restarts recover through client reconnection or application restart on failure; dependency shutdown does not leave the application permanently stopped.
 
-## systemd 与 Caddy
+## systemd and Caddy
 
-以 root 将本目录 `*.service`、`*.timer` 安装到 `/etc/systemd/system/`（模式 `0644`），将 `backup.sh` 安装或保留为可执行 `0750`。可先在 Linux 执行：
+As root, install this directory's `*.service` and `*.timer` files into `/etc/systemd/system/` with mode `0644`. Install or keep `backup.sh` executable with mode `0750`. On Linux, first run:
 
 ```sh
 bash -n /opt/xpulse/current/deploy/native/backup.sh
@@ -101,18 +103,18 @@ systemctl enable --now xpulse-redis.service xpulse-api.service xpulse-worker.ser
 systemctl enable --now xpulse-backup.timer
 ```
 
-Web 的 `MemoryMax=192M`、API/Worker 各 `128M`；Node old-space 分别为 96/64/64 MiB，为堆外和原生依赖留空间。达到硬上限会被终止并重启，部署后检查峰值 RSS、OOM 与延迟。未设置 V8 不兼容的 `MemoryDenyWriteExecute`。Web 只加载 `web.env`，并在其 mount namespace 隐藏敏感配置与业务数据。
+Web has `MemoryMax=192M`; API/Worker each have `128M`. Node old-space limits are 96/64/64 MiB respectively, leaving room for memory outside the heap and native dependencies. Reaching a hard limit terminates and restarts the process; check peak RSS, OOM events, and latency after deployment. The V8-incompatible `MemoryDenyWriteExecute` option is not enabled. Web loads only `web.env` and hides sensitive configuration and business data in its mount namespace.
 
-Caddy 在现有 HTTPS 站点块内导入本目录 `xpulse.caddy`，匹配 `/x-pulse` 与 `/x-pulse/*`，保留完整前缀及 Host 反代 `127.0.0.1:3210`；继续使用既有 HTTPS 和证书管理。不要使用剥前缀的 `handle_path`，也不要把 API、Redis、PG 端口对公网开放。通过 `journalctl -u xpulse-api -u xpulse-worker -u xpulse-web` 查看日志；API `/health` 是存活探针，仍需实际登录、读取和排期验证。公开版本清单为 `/x-pulse/release.json`。
+Import this directory's `xpulse.caddy` inside the existing HTTPS site block. It matches `/x-pulse` and `/x-pulse/*` and forwards the full prefix and Host to `127.0.0.1:3210`, using the existing HTTPS and certificate management. Do not use `handle_path`, which strips the prefix, or expose API, Redis, or PostgreSQL ports publicly. Inspect logs with `journalctl -u xpulse-api -u xpulse-worker -u xpulse-web`. API `/health` is a liveness probe; verify actual login, reads, and schedules as well. The public release manifest is `/x-pulse/release.json`.
 
-更新时先暂停备份 timer 并确认 backup service 已结束，再停止 API、Worker、Web；部署新版本、迁移后原子切换 `current`，重启应用并恢复 timer。不要同时使用 `pnpm start`，该脚本会额外启动 API/Web/Worker。Worker 启动与每 15 秒巡检会从 PostgreSQL 恢复待入队任务；发布结果不确定的任务不会自动重发。
+For upgrades, first pause the backup timer and confirm the backup service has finished, then stop API, Worker, and Web. Deploy the new release, apply migrations, atomically switch `current`, restart the applications, and resume the timer. Do not also run `pnpm start`, which would start additional API/Web/Worker processes. At startup and every 15 seconds, the Worker recovers tasks awaiting queue insertion from PostgreSQL. Publish tasks with uncertain outcomes are not automatically resent.
 
-## 一致备份与恢复
+## Consistent backup and restore
 
-timer 按服务器本地时间每日 03:20 触发并随机延迟最多 10 分钟；`Persistent=true` 会在漏跑后补跑。备份会产生短暂 API 维护窗口：systemd 的 `Conflicts` 与顺序依赖先优雅停止 API、Worker；备份结束或失败后，`OnSuccess`/`OnFailure` 会重新启动二者。Web 保持运行，期间请求可能提示 API 不可用。该行为会启动原本已停止的两个服务；计划停机期间应停用 timer。备份期间不要发布版本或手动启动写入进程。
+The timer triggers daily at 03:20 in the server's local time, with up to 10 minutes of random delay. `Persistent=true` catches up after a missed run. Backups create a brief API maintenance window: systemd's `Conflicts` and ordering dependencies gracefully stop API/Worker first, then `OnSuccess`/`OnFailure` restart both after backup completion or failure. Web keeps running, so requests may report that the API is unavailable during this window. This behavior also starts those two services if they were already stopped; disable the timer during planned downtime. Do not deploy a release or manually start write processes during backup.
 
-脚本以 xpulse 身份再次确认两个写入服务已停止，再做全库 `pg_dump` 与整个 uploads 的 tar，验证归档和校验和，最后原子重命名完成目录。此方案在所有写入均来自这两个服务、且备份期间无外部写入的条件下保持数据库与媒体一致；在线 PG dump 本身无法提供跨文件系统原子快照。文件锁防止重叠备份，失败会移除未完成目录，保留最近 14 天完整备份。备份只有 `/var/backups/xpulse` 写权限，不会修改媒体或数据库。`DATABASE_URL` 的 `schema` 参数不会传给 libpq，密码不放在 pg_dump 命令行参数。
+Running as xpulse, the script checks again that both write services are stopped, creates a full-database `pg_dump` and a tar archive of all uploads, verifies the archives and checksums, then atomically renames the completed directory. Database and media remain consistent when all writes originate from these two services and there are no external writes during backup. An online PostgreSQL dump alone cannot provide an atomic snapshot across the filesystem. A file lock prevents overlapping backups. Failures remove incomplete directories, and complete backups are retained for 14 days. The backup service has write access only to `/var/backups/xpulse` and does not modify media or the database. The `schema` parameter in `DATABASE_URL` is not passed to libpq, and the password is not placed in pg_dump command-line arguments.
 
-手动一致备份使用 `systemctl start xpulse-backup.service`，检查退出状态及目录中的 `COMPLETE`、`SHA256SUMS`。模板不备份 MASTER_KEY、登录 secret 或 env：将 `/etc/xpulse` 的受保护副本单独保存至既有秘密备份系统；没有原 MASTER_KEY，PG 中的上游凭据无法解密。将完整备份复制到独立主机或存储，不能只保留同机副本。
+For a manual consistent backup, run `systemctl start xpulse-backup.service` and check the exit status plus `COMPLETE` and `SHA256SUMS` in the backup directory. The template does not back up MASTER_KEY, login secrets, or env files. Save a protected copy of `/etc/xpulse` separately in your existing secret-backup system; upstream credentials in PostgreSQL cannot be decrypted without the original MASTER_KEY. Copy complete backups to a separate host or storage location rather than keeping only a same-host copy.
 
-恢复前停止 API、Worker 并暂停 timer；先用 `sha256sum -c SHA256SUMS` 验证，然后将 `database.dump` 恢复到专属空数据库、将 `uploads.tar.gz` 恢复到空 uploads 目录并核对 xpulse 所有权。保留原 MASTER_KEY，使用与备份匹配的版本，再启动 API/Worker/Web。Redis 队列可从 PostgreSQL 重建，但不得在运行中的服务共享实例上执行 `FLUSHALL`。先在独立空库和目录演练恢复，再替换生产数据。
+Before restoring, stop API/Worker and pause the timer. Verify with `sha256sum -c SHA256SUMS`, restore `database.dump` into a dedicated empty database, extract `uploads.tar.gz` into an empty uploads directory, and check xpulse ownership. Retain the original MASTER_KEY, use the version matching the backup, then start API/Worker/Web. Redis queues can be rebuilt from PostgreSQL, but do not run `FLUSHALL` on an instance shared by running services. Rehearse restoration in a separate empty database and directory before replacing production data.

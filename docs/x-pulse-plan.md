@@ -1,216 +1,224 @@
-# X 热门洞察与内容发布平台（X-Pulse）技术开发方案
+# X-Pulse: Original Technical Development Plan
 
-本文保留最初的设计方案，用于说明早期取舍；其中页面数量、技术选型、接口、费率与计划功能不等同于当前实现。当前功能与部署方式以 [项目说明](../README.md)、[实施说明](implementation.md) 和源码为准。供应商价格需在启用真实服务前重新核对。
+English · [简体中文](x-pulse-plan.zh-CN.md)
 
-## 1. 项目背景与目标
+This document preserves the original design and its early tradeoffs. Its page count, technology choices, interfaces, prices, and planned features do not describe the current implementation. Use the [project README](../README.md), [implementation notes](implementation.md), and source code for current behavior and deployment. Recheck provider prices before enabling live services.
 
-### 1.1 背景与痛点
-2026 年 X（原 Twitter）全面取消固定包月档位并切换为按量计费后，轻量级个人工具与中小团队获得了低门槛接入能力，但在实际工程落地中仍面临四个核心痛点：
+## 1. Background and goals
 
-* **全站热门无单一官方接口**：X 未提供直接返回“全站 Top 10 / Top 20 热门帖子”的接口，必须结合热搜趋势或高互动阈值检索后进行本地清洗与二次排序。
-* **官方读写成本严重倒挂**：官方接口读取外部帖子需 $0.005 / 条（一次拉取 100 条即消耗 $0.50），而纯文本发帖仅需 $0.015 / 条；若全链路走官方接口，高频刷榜极易导致预算失控。
-* **发帖存在隐性溢价规则**：官方 `POST /2/tweets` 接口对包含任意 URL 链接的帖子按 $0.20 / 条计费（超过普通文本帖的 13 倍），缺乏前置检测机制容易造成意外扣费。
-* **内容生产与热点追踪割裂**：运营或开发者通常需要在多个页面手动检索热词、记录爆款文案，再切回客户端手动发帖或排期，缺少统一的沉淀、复用与费用审计闭环。
+### 1.1 Background and problems
 
-### 1.2 项目目标
-构建一套**低成本、读写分离、带严格费用熔断机制**的 Web 端 X 热门监测与发帖工作台，达成以下核心目标：
+The original proposal was based on X's 2026 move from fixed monthly tiers to usage-based billing, which lowered the entry barrier for personal tools and small teams. It identified four engineering problems:
 
-1. **热点高效聚合**：支持一键查看全站及指定关键词下的 Top 10 / Top 20 热门帖子，支持按综合热度、点赞、浏览量多维排序。
-2. **极低成本运行**：通过“第三方读取接口 + 本地缓存 + 官方合规发帖”架构，将单次 Top 20 查榜成本压低至约 $0.003，在 $10 / 月的预算内满足日常高频使用。
-3. **合规可控发布**：支持纯文本、图文、定时发布，并在前端提供实时外链计费预警及“主帖纯文本 + 评论区附链接”一键省费发布模式。
-4. **服务化可扩展**：后端接口采用标准 REST 规范设计，同时保留标准化工具封装层，便于后续直接对接自动化工作流或外部 AI Agent 调用。
+- **No single global ranking endpoint:** X did not offer an endpoint returning the global Top 10 or Top 20 posts. A tool would need trends or searches with engagement thresholds, followed by local filtering and ranking.
+- **A large read/write price difference:** The proposal assumed official reads at $0.005 per external post ($0.50 for 100 posts), compared with $0.015 for a text post. Frequent ranking refreshes using official reads could exhaust a small budget.
+- **A URL pricing premium:** It assumed `POST /2/tweets` charged $0.20 for a post containing any URL, more than 13 times the text-only rate. Missing a URL check could therefore cause unexpected charges.
+- **Separate research and publishing workflows:** Operators and developers had to search trends, save examples, and switch back to a client to publish or schedule. References, reuse, and cost auditing were not connected.
 
----
+These prices and platform statements are historical design assumptions, not current rate guidance.
 
-## 2. 需求内容与范围界定
+### 1.2 Project goals
 
-### 2.1 功能性需求矩阵
+Build a Web workspace for X discovery and publishing with separate read/write providers, low operating costs, and a strict budget cutoff:
 
-| 模块编号 | 功能模块 | 核心需求描述 | 优先级 |
-| :--- | :--- | :--- | :--- |
-| **F1** | **全站热门榜单** | 查看全球或指定地区的 Top 10 / Top 20 热门帖子；支持切换语言、时间范围（24 小时 / 7 天）和排序指标；展示当前热搜趋势词标签并支持点击联动查询。 | P0 |
-| **F2** | **关键词热帖雷达** | 输入任意关键词拉取相关热门 Top 10 / Top 20；支持设置最低点赞门槛、排除回复帖/转推；支持将常用关键词固定为“监控专题”，由后台定时刷新。 | P0 |
-| **F3** | **发帖与排期工作台** | 撰写并发布纯文本或带图（最多 4 张）帖子；支持立即发布、定时发布与草稿保存；自动检测正文 URL 并提示费用差异，支持“外链拆至首条评论”模式。 | P0 |
-| **F4** | **热门引用与沉淀** | 支持将榜单中的高赞帖子收藏入库、一键复制正文/链接，或点击“以此灵感发帖”直接带入发帖工作台进行二次创作。 | P1 |
-| **F5** | **费用账本与熔断风控** | 自动核算每次读/写接口预估消耗；按日/月统计费用趋势；支持配置月度预算上限与三级熔断策略，防止死循环或误操作刷爆余额。 | P0 |
-| **F6** | **系统设置与鉴权** | 管理员登录鉴权；加密配置读取端与发帖端 API 凭据；一键检测接口连通性；自定义缓存过期时间（TTL）。 | P0 |
+1. **Aggregate candidates efficiently:** Offer Top 10/20 views for broad discovery and keywords, with sorting by score, likes, and views.
+2. **Keep running costs low:** Combine third-party reads, local caching, and official publishing. The design target was roughly $0.003 for a Top 20 lookup and frequent personal use within $10 per month.
+3. **Make publishing controllable:** Support text, images, and scheduling, with URL cost estimates and an option to move links into the first reply.
+4. **Allow service integration:** Use REST APIs and a reusable tool layer for later workflows or external AI agents.
 
-### 2.2 非功能性需求
+## 2. Requirements and scope
 
-* **性能指标**：命中缓存的榜单查询响应时间不超过 150 ms；未命中缓存触发实时回源时，接口响应不超过 3.5 秒（含上游第三方接口耗时）。
-* **成本红线**：系统级默认开启缓存复用，相同查询条件在 15 分钟内不重复扣费；月度预算触发 100% 阈值时自动锁定上游调用，仅允许读取本地缓存与历史快照。
-* **安全合规**：所有第三方及官方 API Secret 均采用对称加密存储，前端接口永不明文回传；发帖请求具备幂等防重机制，避免弱网环境下重复发帖。
-* **可用性与容错**：上游接口超时或返回 429 限流时，自动降级返回最近一次有效历史快照，并在界面标注数据更新时间。
+### 2.1 Functional requirements
 
----
+| ID | Module | Original requirement | Priority |
+| --- | --- | --- | --- |
+| F1 | Global discovery | Global/regional Top 10/20 candidates; language, 24-hour/7-day window and sorting controls; clickable trend terms. | P0 |
+| F2 | Keyword radar | Top 10/20 for a keyword; minimum likes; exclude replies/reposts; save watched topics for periodic refresh. | P0 |
+| F3 | Compose and scheduling | Text or up to four images; publish immediately, schedule, or save a draft; detect URLs and optionally move them to the first reply. | P0 |
+| F4 | References | Bookmark posts, copy text/links, and bring a source into Compose for a new draft. | P1 |
+| F5 | Cost ledger and budget controls | Estimate each read/write call; daily/monthly trends; a monthly limit and three budget states to bound accidental or repeated calls. | P0 |
+| F6 | Settings and authentication | Administrator login, encrypted read/write credentials, connection checks, and configurable cache TTL. | P0 |
 
-## 3. 系统架构设计
+### 2.2 Nonfunctional requirements
 
-### 3.1 技术栈选型
+- **Performance targets:** Cached ranking queries within 150 ms; uncached requests within 3.5 seconds, including the upstream provider.
+- **Cost boundary:** Reuse cached results for identical queries for 15 minutes. At 100% of the monthly budget, block upstream calls and serve local cache or snapshots.
+- **Security:** Encrypt provider secrets at rest; never return them in plaintext to the browser. Use idempotency to prevent duplicate posts on unreliable connections.
+- **Availability:** On upstream timeouts or HTTP 429, return the last valid snapshot and show its update time.
 
-| 架构层级 | 选定技术栈 | 选型理由 |
-| :--- | :--- | :--- |
-| **前端应用** | Next.js 15 (App Router) + TypeScript + Tailwind CSS + shadcn/ui | 前后端统一 TypeScript 语言栈；shadcn/ui 组件规范清晰，快速搭建高密度数据面板与发帖预览器。 |
-| **前端状态与请求** | TanStack Query (React Query) + Zustand | 自动管理榜单分页、轮询与前端缓存失效；Zustand 负责轻量的发帖草稿与全局费用状态。 |
-| **后端服务** | Node.js 22 + Fastify + TypeScript + Zod | Fastify 性能开销低、插件生态完善；Zod 实现入参校验与类型推导一体化。 |
-| **持久化存储** | PostgreSQL 16 + Prisma ORM | 强事务保证费用账本与定时任务状态一致；JSONB 字段方便灵活存储帖子原始元数据。 |
-| **缓存与队列** | Redis 7 + BullMQ | Redis 承担热榜 15 分钟缓存与分布式限流锁；BullMQ 负责定时热帖巡检与精准定时发帖调度。 |
-| **外部接口网关** | **读通道**：TwitterAPI.io<br>**写通道**：X 官方 API v2 (`twitter-api-v2`) | 读写彻底解耦：读通道单价仅为官方的 1/33；写通道走 OAuth 1.0a 固定凭证，免除 Token 刷新负担且账号安全合规。 |
-| **部署环境** | Docker Compose + Nginx（海外 VPS 节点） | 单机多容器编排，海外云主机直连 X 与第三方 API，零代理维护成本。 |
+## 3. Architecture
 
-### 3.2 系统分层架构
+### 3.1 Original technology choices
 
-系统自顶向下划分为四层，各层职责边界清晰、单向依赖：
+| Layer | Proposed technology | Rationale |
+| --- | --- | --- |
+| Frontend | Next.js 15 App Router, TypeScript, Tailwind CSS, shadcn/ui | One TypeScript stack; consistent components for dense dashboards and previews. |
+| State and requests | TanStack Query and Zustand | Pagination, polling, and cache invalidation; lightweight draft and budget state. |
+| Backend | Node.js 22, Fastify, TypeScript, Zod | Low overhead, plugin support, and input validation with inferred types. |
+| Persistence | PostgreSQL 16 and Prisma | Transactions for ledger/task consistency; JSONB for post metadata. |
+| Cache and queues | Redis 7 and BullMQ | Fifteen-minute discovery cache, distributed locks, periodic refresh, and scheduled publishing. |
+| Providers | TwitterAPI.io for reads; official X API v2 through `twitter-api-v2` for writes | Separate providers; the design assumed read costs at 1/33 of official reads and fixed OAuth 1.0a credentials for publishing. |
+| Deployment | Docker Compose and Nginx on an overseas VPS | Single-host containers with direct access to X and provider APIs. |
 
-1. **接入与展示层（Nginx + Next.js Web）**：Nginx 负责 HTTPS 终结、反向代理与基础 IP 限流；Next.js 提供五个核心业务视图，所有外部 API 请求均经由后端转发，浏览器不直接接触任何上游密钥。
-2. **业务服务层（Fastify API + BullMQ Worker）**：
-   * **榜单服务（FeedService）**：拼接高级搜索语法、执行缓存读写、计算综合热度分并完成 Top 10 / 20 截取。
-   * **发布服务（PublishService）**：执行字数与外链费用检测、媒体上传编排、幂等锁校验以及定时任务投递。
-   * **风控账本服务（BudgetGuard）**：作为所有上游请求的统一拦截前置中间件，调用前校验预算水位，调用后异步落库费用流水。
-3. **读写分离网关层（XGateway）**：封装统一的 Adapter 适配器。`ReadAdapter` 负责对接 TwitterAPI.io 的 `/twitter/tweet/advanced_search` 与 `/twitter/trends`；`WriteAdapter` 负责对接 X 官方 `/2/tweets` 及 `/2/media/upload`。若未来更换上游供应商，仅需替换对应 Adapter，上层业务代码零改动。
-4. **数据与基础设施层（PostgreSQL + Redis）**：Redis 负责短期高频热点数据、防击穿互斥锁与任务队列；PostgreSQL 负责持久化热门快照、监控关键词、发帖队列记录及审计日志。
+### 3.2 Layers
 
-### 3.3 核心业务链路与算法设计
+1. **Entry and presentation — Nginx and Next.js:** HTTPS termination, reverse proxying, basic IP rate limits, and five original business views. All upstream requests pass through the backend; browser code receives no provider keys.
+2. **Business services — Fastify and a BullMQ Worker:**
+   - `FeedService` builds advanced queries, manages caching, scores candidates, and selects Top 10/20.
+   - `PublishService` checks character counts and URL costs, coordinates media, checks idempotency locks, and enqueues schedules.
+   - `BudgetGuard` checks budget before every upstream request and records its cost afterward.
+3. **Provider adapters — `XGateway`:** `ReadAdapter` wraps TwitterAPI.io's `/twitter/tweet/advanced_search` and `/twitter/trends`. `WriteAdapter` wraps X's `/2/tweets` and `/2/media/upload`. A provider replacement should be confined to its adapter.
+4. **Data and infrastructure — PostgreSQL and Redis:** Redis holds short-lived discovery data, cache-fill locks, and queues. PostgreSQL stores snapshots, watched keywords, publishing tasks, and audit logs.
 
-#### 读链路：防穿透与综合热度排序
-1. 前端发起榜单或关键词请求，后端将参数规范化（去除首尾空格、转小写、固定字段顺序）生成唯一 `cacheKey`。
-2. 查询 Redis 缓存：命中则直接返回，耗时极低且费用为 $0。
-3. 缓存未命中时，通过 `BudgetGuard` 校验当前预算未熔断，并申请 Redis 分布式锁（防止并发请求同时穿透打向上游）。
-4. 调用 `ReadAdapter` 拉取候选集（单页 20 条，若需高质量筛选可拉取 2 页共 40 条），执行本地综合热度打分公式过滤低质内容：
+### 3.3 Main flows and algorithms
+
+#### Reads: cache protection and ranking
+
+1. Normalize query parameters by trimming, lowercasing where appropriate, and using a fixed field order to produce `cacheKey`.
+2. Return a Redis hit with no upstream cost.
+3. On a miss, check `BudgetGuard` and acquire a Redis lock so concurrent requests do not all call the provider.
+4. Fetch a candidate page of 20 posts. The design also considered two pages totaling 40 for stronger filtering. Apply the local score:
+
    $$\text{HotScore} = \text{Likes} \times 1.0 + \text{Retweets} \times 2.5 + \text{Replies} \times 1.8 + \frac{\text{Views}}{500}$$
-5. 按所选维度排序并截取前 10 / 20 条，写入 Redis（默认 TTL 15 分钟）并异步归档至 PostgreSQL 的 `post_snapshots` 表，同步向 `api_usage_logs` 写入扣费记录。
 
-#### 写链路：外链预警与评论拆分策略
-1. 前端实时正则扫描草稿正文是否含 `http://` 或 `https://` 链接，以及短域名特征。
-2. 若检测到链接，UI 立即弹出计费差异提示，提供两种提交策略：
-   * **直发模式**：用户显式勾选确认接受 $0.20 计费，直接调用 `POST /2/tweets`。
-   * **省费拆链模式（推荐默认）**：后端自动剥离正文末尾链接，先以纯文本（$0.015）发布主帖拿到 `tweet_id`，随后自动执行一条回复推文将链接附在首条评论区；同时将该组合任务封装在 BullMQ 事务型作业中，确保失败可追踪且不重复发送主帖。
+5. Sort by the chosen metric, retain 10/20 results, cache them for 15 minutes, archive them to `post_snapshots`, and record usage in `api_usage_logs`.
 
----
+#### Writes: URL estimates and first-reply links
 
-## 4. 功能模块详细设计与 UI 说明
+1. Scan draft text for `http://`, `https://`, and short-domain patterns.
+2. If a URL is found, show the pricing difference and offer:
+   - **Direct publishing:** Explicit acceptance of the assumed $0.20 rate, followed by `POST /2/tweets`.
+   - **Split-link publishing:** Remove trailing links from the main text, publish the text-only main post at the assumed $0.015 rate, then attach the links in a reply using its `tweet_id`. Track both steps as one BullMQ job so failures can be inspected without reposting the main post.
 
-### 4.1 整体界面布局规范
-采用现代暗色/亮色自适应极简后台风格，以信息密度和快速扫描为核心：
+The original proposal called split-link publishing a saving strategy. Current estimates must include both the main post and reply; see the README for implemented behavior.
 
-* **左侧固定导航栏（宽 220px，移动端自动收起为抽屉）**：依次排列五个主菜单——“热门榜单”、“关键词雷达”、“发帖工作台”、“费用与配额”、“系统设置”。底部常驻**本月预算进度条**（绿/黄/红三色状态指示，悬停显示本月已消耗估算金额）。
-* **顶部全局状态栏（高 56px）**：左侧显示当前页面面包屑标题；右侧放置全局快捷“新建发帖”主按钮、数据最后同步时间标签及手动强制刷新按钮（带二次防误触提示）。
-* **主内容区（自适应流体宽度，最大内容容器 1280px）**：留白克制，卡片采用 1px 细边框与柔和阴影区分层级。
+## 4. Modules and UI
 
-### 4.2 五大核心页面与 UI 交互说明
+### 4.1 Layout
 
-#### 页面一：热门榜单大厅 (`/hot`)
-* **顶部趋势热词条**：横向滚动胶囊标签，展示当前地区（默认全球）前 15 个热搜词；点击任意热词，一键跳转或原地过滤该词下的热门帖子。
-* **多维筛选工具栏**：
-  * **数量切换分段器**：`Top 10` | `Top 20`。
-  * **筛选下拉组**：语言（全部 / 中文 / 英文 / 日文）、时间窗口（近 24 小时 / 近 7 天）、最低点赞门槛（500 / 2,000 / 5,000）。
-  * **排序选择器**：综合热度分（默认）、点赞最高、转发最高、浏览量最高。
-* **帖子卡片列表（单列信息流或双列网格切换）**：
-  * **排名徽章**：Top 1-3 使用金/银/铜醒目标签，其余使用深灰序号。
-  * **作者与元信息区**：头像、昵称、`@handle`、认证蓝标、相对发布时间（如“3 小时前”）。
-  * **内容展示区**：正文支持保留换行与话题高亮（超长文本 5 行截断并支持展开），附图采用标准 16:9 网格缩略图（点击弹出高清灯箱）。
-  * **互动数据栏**：横向展示点赞、转发、评论、浏览量及计算出的综合热度指数。
-  * **快捷操作条**：`打开原帖`、`复制正文`、`收藏`、`以此灵感创作`（点击后带入参考内容跳转到发帖工作台）。
-* **数据状态反馈**：顶部显著标注“来自 6 分钟前缓存”或“刚刚实时拉取”，点击刷新前气泡提示“强制刷新预计消耗约 $0.003”。
+The proposed interface used a compact light/dark administration layout designed for scanning:
 
-#### 页面二：关键词热帖雷达 (`/search`)
-* **常驻监控专题栏（页面顶部卡片区）**：展示用户已保存的关键词专题卡片（如 `AI Agent`、`Next.js`、`出海短剧`），每张卡片显示该词最新最高赞帖子摘要、上次巡检时间与“立即查看 / 编辑 / 删除”图标。支持点击“+ 新增监控词”配置定时巡检周期（如每 2 小时刷新一次）。
-* **高级搜索框**：主输入框支持直接输入关键词或组合语法；右侧提供“展开高级条件”折叠面板（排除回复、排除转推、仅看带图/带视频、指定最低点赞数、排除敏感词）。
-* **结果对比与展示区**：复用热门榜单卡片组件，额外在顶部增加**数据概览条**（当前 Top 20 平均点赞数、最高互动帖作者、词频最高的相关 Hashtag 标签），帮助快速把握该关键词下的讨论风向。
+- **Left navigation, 220 px:** Hot posts, Keyword radar, Compose, Usage and budget, Settings. On mobile, collapse into a drawer. A persistent monthly budget bar uses green/yellow/red states and shows estimated spend on hover.
+- **Top status bar, 56 px:** Breadcrumb/title, New post shortcut, last sync time, and a manual refresh control with confirmation.
+- **Fluid content, maximum 1280 px:** Restrained spacing, 1 px card borders, and soft shadows.
 
-#### 页面三：发帖与排期工作台 (`/compose`)
-采用**左右 6:4 分栏结构**（窄屏自动改为上下布局）：
+### 4.2 Five original pages
 
-* **左栏：创作编辑区**
-  * **富文本输入框**：支持 Emoji 选择器、常用 Hashtag 快捷插入；右下角实时显示加权字符计数环形进度条（遵循 X 规则：普通英文计 1 字符、中日韩全角字符计 2 字符、URL 固定折算 23 字符，上限 280）。
-  * **媒体上传区**：支持拖拽上传最多 4 张图片（JPG/PNG/WEBP，单张不超过 5MB），提供预览缩略图、拖拽排序、ALT 替代文本填写与删除按钮。
-  * **智能费用预警横幅**：默认显示绿色提示“纯文本/图文帖，预计官方费用 $0.015”；一旦正则检测到 URL，横幅即时变为琥珀色警告：“检测到正文包含链接，直接发布预计费用 $0.20”，并附带一键切换开关**“自动拆分链接至首条评论区”**。
-  * **发布策略区**：单选切换 `立即发布`、`定时发布`（精确到分钟的日期时间选择器，附带本地时区显示）、`存为草稿`。
-* **右栏：X 实时效果预览与队列面板**
-  * **上半区（拟真预览）**：高保真模拟 X 客户端信息流卡片，所见即所得地预览文字排版、图片拼图裁切效果；若开启拆链模式，下方同步虚线预览首条评论区的链接卡片样式。
-  * **下半区（任务队列 Tab）**：切换查看 `待发送排期`、`草稿箱`、`已发送历史`（显示发送状态、直达原帖链接、实际扣费与失败重试按钮）。
+#### Hot posts — `/hot`
 
-#### 页面四：API 费用与配额中心 (`/billing`)
-* **顶部 KPI 统计卡（4 列）**：本月累计预估支出、读接口本月调用次数与花费、写接口本月发帖数与花费、当前缓存命中率（直观体现缓存省下了多少钱）。
-* **预算控制配置卡**：表单配置“月度硬上限（默认 $10）”、“预警阈值（默认 70%）”、“熔断后自动降级开关”。
-* **趋势图表与审计明细表**：近 30 天每日读/写费用堆叠柱状图；下方为分页审计明细表（时间、接口类型、触发源：手动/定时任务、返回条数、预估费用、缓存命中状态、HTTP 状态码）。
+- A horizontally scrolling row of the top 15 regional trends, defaulting to global. Clicking a term opens or filters its candidates.
+- Controls for Top 10/20; all/Chinese/English/Japanese; last 24 hours/7 days; minimum 500/2,000/5,000 likes; and sorting by score, likes, reposts, or views.
+- A single-column feed or two-column grid:
+  - Gold, silver, and bronze badges for ranks 1–3; gray ranks afterward.
+  - Avatar, name, `@handle`, verification badge, and relative time.
+  - Preserved line breaks, highlighted hashtags, text collapsed after five lines, and 16:9 media thumbnails with a full-size lightbox.
+  - Likes, reposts, replies, views, and computed score.
+  - Open original, Copy text, Bookmark, and Create from inspiration actions.
+- A cache/freshness label, such as “Cached 6 minutes ago,” plus an estimated $0.003 refresh tooltip.
 
-#### 页面五：系统设置 (`/settings`)
-* **凭据管理卡片**：分块管理 TwitterAPI.io Key 与 X 官方 API 4 项 OAuth 1.0a 凭据；输入框默认掩码展示（仅露后 4 位）；每个区块提供“测试连接”按钮，点击后调用轻量校验接口返回可用状态与账号 Handle。
-* **缓存与默认参数设置**：自定义全局缓存 TTL（默认 15 分钟，可选 5 / 15 / 30 / 60 分钟）、全站热榜默认地区 WOEID（默认 `1` 全球，支持常见地区下拉选择）。
+#### Keyword radar — `/search`
 
----
+- Saved watched-topic cards, such as `AI Agent`, `Next.js`, or overseas short dramas, showing the latest high-like result, last refresh time, and view/edit/delete actions. A new-topic control configures a refresh interval, such as two hours.
+- A keyword/advanced-syntax input with expandable filters: exclude replies, exclude reposts, images/videos only, minimum likes, and excluded words.
+- Reused discovery cards plus a summary of Top 20 average likes, the author of the most-engaged result, and frequent related hashtags.
 
-## 5. 数据模型与核心接口设计
+#### Compose and schedules — `/compose`
 
-### 5.1 核心数据库表设计（PostgreSQL）
+A 6:4 split layout stacks vertically on narrow screens.
 
-| 表名 | 核心字段与类型 | 关键索引与用途说明 |
-| :--- | :--- | :--- |
-| **`watched_keywords`** | `id (UUID PK)`, `keyword (VARCHAR)`, `min_likes (INT)`, `lang (VARCHAR)`, `exclude_replies (BOOL)`, `cron_interval_min (INT)`, `is_active (BOOL)`, `last_fetched_at (TIMESTAMP)`, `created_at (TIMESTAMP)` | 唯一索引 `(keyword, lang)`；存储用户固定的监控专题词及定时巡检策略。 |
-| **`post_snapshots`** | `id (UUID PK)`, `tweet_id (VARCHAR)`, `source_type (ENUM: global / keyword)`, `source_key (VARCHAR)`, `author_handle (VARCHAR)`, `author_name (VARCHAR)`, `content (TEXT)`, `media_urls (JSONB)`, `likes (INT)`, `retweets (INT)`, `replies (INT)`, `views (INT)`, `hot_score (FLOAT)`, `tweet_created_at (TIMESTAMP)`, `fetched_at (TIMESTAMP)` | 联合索引 `(source_key, fetched_at DESC)` 与 `tweet_id`；沉淀历史热门快照，作为缓存过期或熔断时的降级兜底数据源。 |
-| **`bookmarked_posts`** | `id (UUID PK)`, `tweet_id (VARCHAR UNIQUE)`, `snapshot_data (JSONB)`, `note (TEXT)`, `created_at (TIMESTAMP)` | 存储用户收藏的爆款参考帖子及个人批注。 |
-| **`publish_tasks`** | `id (UUID PK)`, `idempotency_key (VARCHAR UNIQUE)`, `content (TEXT)`, `media_paths (JSONB)`, `has_url (BOOL)`, `split_url_to_reply (BOOL)`, `reply_url_text (TEXT)`, `status (ENUM: draft / scheduled / publishing / published / failed)`, `scheduled_at (TIMESTAMP)`, `published_tweet_id (VARCHAR)`, `reply_tweet_id (VARCHAR)`, `estimated_cost_usd (DECIMAL)`, `error_message (TEXT)`, `created_at (TIMESTAMP)` | 索引 `(status, scheduled_at)`；管理草稿、定时队列及发帖全生命周期，通过 `idempotency_key` 杜绝重复发帖。 |
-| **`api_usage_logs`** | `id (BIGSERIAL PK)`, `provider (ENUM: twitterapi_io / x_official)`, `endpoint (VARCHAR)`, `trigger_source (ENUM: manual / cron / agent)`, `items_count (INT)`, `cache_hit (BOOL)`, `estimated_cost_usd (DECIMAL(10,6))`, `http_status (INT)`, `latency_ms (INT)`, `created_at (TIMESTAMP)` | 索引 `(created_at DESC, provider)`；精确核算每日/每月 API 消耗与缓存命中率。 |
-| **`system_settings`** | `key (VARCHAR PK)`, `value_encrypted (TEXT)`, `is_secret (BOOL)`, `updated_at (TIMESTAMP)` | 存储 AES-256-GCM 加密后的 API 凭据及系统全局配置项。 |
+**Left: editor**
 
-### 5.2 核心 REST API 契约清单
+- Text input with emoji and hashtag shortcuts; a live weighted-character indicator. The original rules count ordinary Latin characters as 1, CJK full-width characters as 2, URLs as 23, with a limit of 280.
+- Up to four JPG/PNG/WEBP images, at most 5 MB each, with drag-and-drop upload/order, previews, ALT text, and removal.
+- A green text/image estimate at the assumed $0.015 rate. A URL changes the banner to amber with the assumed $0.20 direct-post estimate and a switch to move links into the first reply.
+- Publish now, schedule to a minute with local timezone shown, or save as draft.
 
-| 接口路径 | 方法 | 核心参数 / 请求体 | 响应要点与说明 |
-| :--- | :--- | :--- | :--- |
-| `/api/v1/hot/posts` | `GET` | `limit=10\|20`, `lang`, `minLikes`, `sortBy=score\|likes\|views`, `forceRefresh=false` | 返回 Top 10/20 帖子数组、`meta.fromCache`、`meta.cachedAt` 及本次预估费用。 |
-| `/api/v1/hot/trends` | `GET` | `woeid=1` | 返回当前地区热搜趋势词列表（缓存 30 分钟）。 |
-| `/api/v1/search/posts` | `GET` | `q`, `limit=10\|20`, `minLikes=100`, `excludeReplies=true`, `since`, `forceRefresh=false` | 按关键词检索热门帖子并本地二次排序；附带该批数据的互动统计摘要。 |
-| `/api/v1/keywords` | `GET / POST` | `{ keyword, minLikes, lang, cronIntervalMin }` | 查询或新增定时监控关键词专题，新增时自动向 BullMQ 注册周期性采集任务。 |
-| `/api/v1/posts/publish` | `POST` | `{ content, mediaIds, scheduledAt, allowUrl, splitUrlToReply, idempotencyKey }` | 立即发帖或写入定时排期；若含 URL 且 `allowUrl` 与 `splitUrlToReply` 均为 false，返回 `422` 费用确认提示。 |
-| `/api/v1/media/upload` | `POST` | `multipart/form-data`（单图不超过 5MB） | 暂存本地/上传至 X 官方媒体接口，返回内部 `mediaId` 与预览地址。 |
-| `/api/v1/billing/summary` | `GET` | `month=YYYY-MM` | 返回本月总费用、读写拆分、缓存命中率、预算剩余百分比及每日消耗趋势数组。 |
-| `/api/v1/settings/test-connection` | `POST` | `{ provider: "twitterapi_io" \| "x_official" }` | 校验凭据有效性并返回授权账号信息或具体错误原因。 |
+**Right: preview and queues**
 
----
+- An X-style text/image preview, including a separate outlined first-reply preview when links are split.
+- Tabs for pending schedules, drafts, and publishing history, with status, original-post link, recorded costs, and a retry action.
 
-## 6. 安全、风控与成本管控方案
+#### Usage and budget — `/billing`
 
-### 6.1 三级预算熔断机制
-所有触发上游真实网络请求的操作必须经过 `BudgetGuard` 拦截器，依据当月 `api_usage_logs` 实时汇总值执行阶梯控制：
+- Four KPIs: monthly estimated spend, read calls/cost, posts/write cost, and cache hit rate.
+- Budget settings: monthly limit (initial default $10), warning threshold (70%), and fallback behavior.
+- A 30-day daily read/write cost chart and paginated audit table with time, endpoint category, manual/scheduled source, result count, estimate, cache status, and HTTP status.
 
-* **正常区（消耗小于 70% 月预算）**：读写功能全量开放，定时巡检正常执行。
-* **预警区（消耗在 70% 至 90% 之间）**：前端顶部进度条变黄并提示预警；自动将后台定时巡检频率减半（例如从每 1 小时拉长至每 2 小时），缓存 TTL 自动延长至 30 分钟。
-* **熔断区（消耗达到或超过 100% 月预算）**：全面拒绝非必要的上游 API 调用，前端页面顶部弹出红色熔断条；查询接口自动降级返回 PostgreSQL 中最近一次的 `post_snapshots` 历史快照；定时巡检暂停；用户可在设置页手动调高预算上限以解除熔断。
+#### Settings — `/settings`
 
-### 6.2 系统安全与限流防线
-1. **凭据静态加密**：API Key 与 OAuth Secret 入库前使用服务端环境变量注入的 `MASTER_KEY` 进行 **AES-256-GCM** 加密，即使数据库备份泄露也无法还原明文密钥。
-2. **身份鉴权**：即便是个人自用部署在公网 VPS，也必须开启基础登录鉴权（bcrypt 密码哈希 + HttpOnly Secure Cookie JWT），严禁无鉴权裸奔公网以防被人扫描盗刷 API 额度。
-3. **接口防刷与防击穿**：对 `/hot/posts` 与 `/search/posts` 的 `forceRefresh=true` 参数施加严格单用户限流（如每分钟最多强制刷新 2 次）；热点缓存失效瞬间通过 Redis `SET NX EX` 互斥锁确保仅放行 1 个请求回源。
-4. **发帖异常退避**：官方 API 返回 `429 Too Many Requests` 或 `5xx` 时，BullMQ 按指数退避策略（1 分钟 → 5 分钟 → 15 分钟）最多重试 3 次，超过上限标记为 `failed` 并记录完整错误堆栈，杜绝无限循环扣费。
+- Separate TwitterAPI.io and four-field OAuth 1.0a credential sections, masked except for the last four characters, with lightweight connection checks returning availability and account handle.
+- Cache TTL choices of 5/15/30/60 minutes and a default region WOEID, with `1` representing global.
 
----
+## 5. Original data model and API contracts
 
-## 7. 部署运维、测试验收与实施排期
+### 5.1 PostgreSQL tables
 
-### 7.1 容器化部署与运维规范
-* **推荐主机配置**：海外云节点（如香港、新加坡或硅谷）2 核 4G 内存、40G SSD 即可流畅承载全套服务，且网络直连 `api.x.com` 与 `api.twitterapi.io`，免除代理配置。
-* **容器编排**：通过单份 `docker-compose.yml` 管理 5 个容器：`nginx`（HTTPS 自动续签与反代）、`web`（Next.js）、`api`（Fastify + BullMQ Worker）、`postgres`（挂载持久化卷）、`redis`（开启 AOF 持久化保护定时发帖队列不丢失）。
-* **日志与备份**：Fastify 使用 Pino 输出结构化 JSON 日志并配置按天轮转；每天凌晨通过主机 Cron 自动执行 `pg_dump` 备份发帖记录与收藏快照，保留最近 14 天。
+| Table | Main fields and types | Indexes and purpose |
+| --- | --- | --- |
+| `watched_keywords` | `id (UUID PK)`, `keyword (VARCHAR)`, `min_likes (INT)`, `lang (VARCHAR)`, `exclude_replies (BOOL)`, `cron_interval_min (INT)`, `is_active (BOOL)`, `last_fetched_at (TIMESTAMP)`, `created_at (TIMESTAMP)` | Unique `(keyword, lang)`; watched topics and refresh policies. |
+| `post_snapshots` | `id (UUID PK)`, `tweet_id (VARCHAR)`, `source_type (ENUM: global / keyword)`, `source_key (VARCHAR)`, `author_handle (VARCHAR)`, `author_name (VARCHAR)`, `content (TEXT)`, `media_urls (JSONB)`, `likes (INT)`, `retweets (INT)`, `replies (INT)`, `views (INT)`, `hot_score (FLOAT)`, `tweet_created_at (TIMESTAMP)`, `fetched_at (TIMESTAMP)` | `(source_key, fetched_at DESC)` and `tweet_id`; historical fallback when cache is unavailable or budget is exhausted. |
+| `bookmarked_posts` | `id (UUID PK)`, `tweet_id (VARCHAR UNIQUE)`, `snapshot_data (JSONB)`, `note (TEXT)`, `created_at (TIMESTAMP)` | Saved references and personal notes. |
+| `publish_tasks` | `id (UUID PK)`, `idempotency_key (VARCHAR UNIQUE)`, `content (TEXT)`, `media_paths (JSONB)`, `has_url (BOOL)`, `split_url_to_reply (BOOL)`, `reply_url_text (TEXT)`, `status (ENUM: draft / scheduled / publishing / published / failed)`, `scheduled_at (TIMESTAMP)`, `published_tweet_id (VARCHAR)`, `reply_tweet_id (VARCHAR)`, `estimated_cost_usd (DECIMAL)`, `error_message (TEXT)`, `created_at (TIMESTAMP)` | `(status, scheduled_at)`; draft/schedule/publishing lifecycle and duplicate prevention through `idempotency_key`. |
+| `api_usage_logs` | `id (BIGSERIAL PK)`, `provider (ENUM: twitterapi_io / x_official)`, `endpoint (VARCHAR)`, `trigger_source (ENUM: manual / cron / agent)`, `items_count (INT)`, `cache_hit (BOOL)`, `estimated_cost_usd (DECIMAL(10,6))`, `http_status (INT)`, `latency_ms (INT)`, `created_at (TIMESTAMP)` | `(created_at DESC, provider)`; daily/monthly usage and cache metrics. |
+| `system_settings` | `key (VARCHAR PK)`, `value_encrypted (TEXT)`, `is_secret (BOOL)`, `updated_at (TIMESTAMP)` | AES-256-GCM encrypted credentials and global settings. |
 
-### 7.2 关键测试与验收清单
-* **零成本 Mock 联调**：开发阶段在 `XGateway` 层内置 `MOCK_MODE=true` 开关，读取本地录制的真实 JSON 样本进行前端交互、排序算法、分页与缓存逻辑测试，整个开发过程消耗的真实 API 费用可控制在 $0.50 以内。
-* **核心验收用例**：
-  1. 连续两次请求同一关键词 Top 20，验证第二次 `fromCache=true` 且费用记录为 $0。
-  2. 在发帖框粘贴 URL，验证预警横幅准确触发；测试“拆链至首条评论”流程，验证主帖与首条回复精准关联。
-  3. 模拟将月度预算调低至 $0.01，验证触发熔断后前端正常展示历史兜底快照且上游无真实请求发出。
-  4. 连续快速点击两次发送按钮，验证相同 `idempotencyKey` 仅产生一条真实推文。
+### 5.2 REST contracts
 
-### 7.3 实施路线图（共 3 周完成 MVP 上线）
+| Path | Method | Parameters/body | Intended response |
+| --- | --- | --- | --- |
+| `/api/v1/hot/posts` | GET | `limit=10\|20`, `lang`, `minLikes`, `sortBy=score\|likes\|views`, `forceRefresh=false` | Top 10/20, `meta.fromCache`, `meta.cachedAt`, and request estimate. |
+| `/api/v1/hot/trends` | GET | `woeid=1` | Regional trends, cached for 30 minutes. |
+| `/api/v1/search/posts` | GET | `q`, `limit=10\|20`, `minLikes=100`, `excludeReplies=true`, `since`, `forceRefresh=false` | Locally reranked keyword results and engagement summary. |
+| `/api/v1/keywords` | GET / POST | `{ keyword, minLikes, lang, cronIntervalMin }` | List/create topics and register periodic collection in BullMQ. |
+| `/api/v1/posts/publish` | POST | `{ content, mediaIds, scheduledAt, allowUrl, splitUrlToReply, idempotencyKey }` | Publish or schedule; return 422 for a URL when neither URL acceptance nor splitting is enabled. |
+| `/api/v1/media/upload` | POST | `multipart/form-data`, at most 5 MB per image | Stage/upload media and return internal `mediaId` and preview URL. |
+| `/api/v1/billing/summary` | GET | `month=YYYY-MM` | Total and read/write costs, cache rate, budget remaining, and daily series. |
+| `/api/v1/settings/test-connection` | POST | `{ provider: "twitterapi_io" \| "x_official" }` | Credential availability, account information, or error reason. |
 
-| 阶段 | 时间周期 | 核心交付目标 |
-| :--- | :--- | :--- |
-| **阶段一** | **第 1 周** | **基础架构与读写网关跑通**：完成 Monorepo 工程初始化、Docker Compose 本地环境（PostgreSQL + Redis）搭建及 Prisma Schema 迁移；实现 `XGateway` 读写适配器、Mock 测试模式、Redis 15 分钟缓存防穿透与 `BudgetGuard` 预算账本中间件，完成所有核心 REST API 单元测试。 |
-| **阶段二** | **第 2 周** | **核心业务前端与交互实现**：完成 Next.js 整体导航框架、登录鉴权与五大核心页面 UI：落地热门榜单 Top 10/20 筛选与热度排序、关键词专题雷达、左右分栏发帖工作台（含字数加权计算、图片上传预览、URL 费用预警与拆链开关）以及费用配额仪表盘。 |
-| **阶段三** | **第 3 周** | **定时队列、联调测试与生产部署**：集成 BullMQ 定时关键词巡检与精准定时发帖 Worker；关闭 Mock 模式进行小额真实 API 联调与三级熔断压力验收；部署至海外云主机并配置 Nginx HTTPS、日志轮转与数据库自动备份，完成正式上线。 |
+## 6. Security and cost controls
 
----
+### 6.1 Three budget states
 
-## 8. 扩展预留建议
+The proposed `BudgetGuard` checks the current month's `api_usage_logs` total before all real upstream calls:
 
-系统在架构层已将“读热榜、搜关键词、发帖”收口到统一的 `FeedService` 与 `PublishService`。后续若需接入 AI 自动总结当日热点、生成改写文案或对接外部 Agent 平台，只需在后端新增一个轻量的 MCP Server 路由层或 Webhook 接口，直接复用现有服务与费用熔断机制即可，无需重构底层代码。
+- **Normal, below 70%:** Read/write operations and scheduled refreshes run normally.
+- **Warning, 70–90%:** Yellow UI warning; halve background refresh frequency, such as one hour to two hours, and extend cache TTL to 30 minutes.
+- **Cutoff, at least 100%:** Reject nonessential upstream calls, show a red banner, serve the latest PostgreSQL snapshots, and pause watched-topic refreshes. An administrator can raise the monthly limit.
+
+### 6.2 Security and rate limits
+
+1. **Encryption at rest:** Encrypt API keys and OAuth secrets with AES-256-GCM using the server-injected `MASTER_KEY` before persistence; keep the key separate from database backups.
+2. **Authentication:** Require a login even on a personal public VPS, using bcrypt and an HttpOnly Secure Cookie JWT.
+3. **Refresh limits and cache locks:** Limit `forceRefresh=true` on discovery/search, for example to two calls per minute per user. Use Redis `SET NX EX` to allow one cache-filling request at a time.
+4. **Bounded publishing retries:** The original plan proposed at most three BullMQ retries for 429/5xx, at 1/5/15 minutes, followed by `failed` and an error record. Current publishing also distinguishes uncertain writes; see implementation notes before retrying.
+
+## 7. Deployment, testing, and delivery plan
+
+### 7.1 Original deployment proposal
+
+- **Host:** An overseas region such as Hong Kong, Singapore, or Silicon Valley; 2 CPU cores, 4 GB RAM, and 40 GB SSD, with access to `api.x.com` and `api.twitterapi.io`.
+- **Containers:** One `docker-compose.yml` with Nginx, Web, API plus Worker, PostgreSQL with persistent volumes, and Redis with AOF.
+- **Logs and backups:** Structured JSON logs through Fastify/Pino with daily rotation; nightly `pg_dump` through host cron, retaining 14 days.
+
+### 7.2 Acceptance checks
+
+The original testing proposal used `MOCK_MODE=true` in `XGateway` and recorded JSON samples for UI, ranking, pagination, and cache tests, with a development live-call target below $0.50.
+
+Core checks:
+
+1. Request the same keyword Top 20 twice; the second result has `fromCache=true` and costs $0.
+2. Paste a URL, check its estimate, and verify the split-link flow connects the main post to its first reply.
+3. Lower the budget to $0.01, trigger cutoff, and verify snapshots remain available without upstream calls.
+4. Submit twice rapidly with one `idempotencyKey` and verify only one real post is created.
+
+### 7.3 Original three-week MVP roadmap
+
+| Phase | Timing | Deliverables |
+| --- | --- | --- |
+| 1 | Week 1 | Monorepo, local PostgreSQL/Redis, Prisma migrations, read/write adapters, fixtures, Redis cache/locks, budget ledger, and core API unit tests. |
+| 2 | Week 2 | Navigation, login, five original pages, ranking/filtering, watched topics, split Compose view, weighted count, media preview, URL estimates/splitting, and the budget dashboard. |
+| 3 | Week 3 | BullMQ refresh/publishing Worker, small live integration tests, budget acceptance, overseas deployment, HTTPS, log rotation, and backups. |
+
+## 8. Extension points
+
+The proposal placed discovery/search and publishing behind `FeedService` and `PublishService`. A future MCP server or webhook layer could reuse those services and their budget controls for summaries, rewritten drafts, or external agent integration. Consult the current automation implementation for functionality added after this original plan.
