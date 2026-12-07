@@ -11,7 +11,7 @@
   --nav: #121b31;
   --green: #1b9d86;
   --radius: 8px;
-  font-family: Inter,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  font-family: Inter,"Segoe UI","Noto Sans JP","Noto Sans KR","PingFang SC","Microsoft YaHei",sans-serif;
   font-size: 16px;
   --control-height: 32px;
   --control-font-size: 13px;
@@ -568,6 +568,49 @@ svg {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.language-selector {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--muted);
+}
+
+.language-selector select {
+  width: 116px;
+  max-width: 100%;
+  font-size: 12px;
+  padding-left: 7px;
+  padding-right: 25px;
+  background-position: right 7px center;
+}
+
+.login-card-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.breadcrumb {
+  min-width: 0;
+}
+
+.breadcrumb strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-item>svg {
+  flex: none;
+}
+
+.nav-item>span:not(.active-indicator) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .topbar-mode {
@@ -3713,4 +3756,14 @@ tbody tr:last-child td {
     animation: none !important;
     transition: none !important;
   }
+}
+
+@media (max-width:620px) {
+  .topbar { gap: 8px; }
+  .topbar-actions { flex: none; }
+  .language-selector { gap: 3px; }
+  .language-selector select { width: 99px; }
+  .topbar-actions .button { max-width: 128px; font-size: 12px; }
+  .login-card-top { flex-wrap: wrap; margin-bottom: 16px; }
+  .login-card-top .login-brand { margin-bottom: 0; }
 }

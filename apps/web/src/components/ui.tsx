@@ -1,13 +1,14 @@
 'use client';
 import type { ReactNode } from 'react';
 import { AlertCircle, LoaderCircle, Inbox } from 'lucide-react';
+import { useI18n } from '../i18n';
 export function Loading({ label = '正在加载…' }: {
     label?: string;
-}) { return <div className="loading-state" role="status"><LoaderCircle className="spin" size={22}/><span>{label}</span></div>; }
+}) { const {t} = useI18n(); return <div className="loading-state" role="status"><LoaderCircle className="spin" size={22}/><span>{t(label)}</span></div>; }
 export function ErrorNotice({ message, retry }: {
     message: string;
     retry?: () => void;
-}) { return <div className="notice notice-error" role="alert"><AlertCircle size={19}/><span>{message}</span>{retry && <button className="button button-small button-secondary" onClick={retry}>重试</button>}</div>; }
+}) { const {t} = useI18n(); return <div className="notice notice-error" role="alert"><AlertCircle size={19}/><span>{t(message)}</span>{retry && <button className="button button-small button-secondary" onClick={retry}>{t('重试')}</button>}</div>; }
 export function Empty({ title, description, action }: {
     title: string;
     description: string;

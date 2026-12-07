@@ -4,14 +4,17 @@ import { ImagePlus, Upload, Trash2, ChevronLeft, ChevronRight, LoaderCircle, Inf
 import { api, ApiError, errorMessage } from '../lib/api';
 import { appPath } from '../lib/paths';
 import type { MediaAsset } from '../lib/types';
+import { useI18n } from '../i18n';
+type MediaError = string | { template: string; name: string; message?: string };
 export function MediaPicker({ assets, onChange, disabled = false, onBusyChange }: {
     assets: MediaAsset[];
     onChange: (value: MediaAsset[]) => void;
     disabled?: boolean;
     onBusyChange: (busy: boolean) => void;
 }) {
+    const { t, number } = useI18n('content');
     const input = useRef<HTMLInputElement>(null), current = useRef(assets), pending = useRef(0), altValues = useRef<Record<string, string>>({}),timers=useRef<Record<string,ReturnType<typeof setTimeout>>>({});
-    const [busy, setBusy] = useState(false), [dragging, setDragging] = useState(false), [errors, setErrors] = useState<string[]>([]), [alts, setAlts] = useState<Record<string, string>>({});
+    const [busy, setBusy] = useState(false), [dragging, setDragging] = useState(false), [errors, setErrors] = useState<MediaError[]>([]), [alts, setAlts] = useState<Record<string, string>>({});
     function reportBusy() { const dirty = current.current.some(asset => altValues.current[asset.id] !== undefined && altValues.current[asset.id] !== asset.alt); setBusy(pending.current > 0); onBusyChange(pending.current > 0 || dirty); }
     useEffect(() => { current.current = assets; reportBusy(); }, [assets]);
     useEffect(()=>()=>{Object.values(timers.current).forEach(clearTimeout);},[]);
@@ -25,11 +28,11 @@ export function MediaPicker({ assets, onChange, disabled = false, onBusyChange }
                 break;
             }
             if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-                setErrors(previous => [...previous, `${file.name}：仅支持 JPG、PNG、WEBP。`]);
+                setErrors(previous => [...previous, { template: '{name}：仅支持 JPG、PNG、WEBP。', name: file.name }]);
                 continue;
             }
             if (file.size === 0 || file.size > 5 * 1024 * 1024) {
-                setErrors(previous => [...previous, `${file.name}：单张图片需为非空文件，且不超过 5 MB。`]);
+                setErrors(previous => [...previous, { template: '{name}：单张图片需为非空文件，且不超过 5 MB。', name: file.name }]);
                 continue;
             }
             try {
@@ -41,7 +44,7 @@ export function MediaPicker({ assets, onChange, disabled = false, onBusyChange }
                 commit([...current.current, result.media]);
             }
             catch (error) {
-                setErrors(previous => [...previous, `${file.name}：${errorMessage(error)}`]);
+                setErrors(previous => [...previous, { template: '{name}：{message}', name: file.name, message: errorMessage(error) }]);
             }
         }
     }
@@ -80,6 +83,6 @@ export function MediaPicker({ assets, onChange, disabled = false, onBusyChange }
         return; [next[index], next[target]] = [next[target]!, next[index]!]; commit(next); }
     function drop(event: DragEvent) { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length)
         void upload(event.dataTransfer.files); }
-    return <section className="media-picker"><div className="media-heading"><span><ImagePlus size={17}/>添加图片</span><span>{assets.length} / 4</span></div><input ref={input} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => { if (event.target.files)
-        void upload(event.target.files); }} aria-label="选择帖子图片" disabled={disabled || busy || assets.length >= 4}/><button type="button" className={`media-dropzone ${dragging ? 'dragging' : ''}`} onClick={() => input.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop} disabled={disabled || busy || assets.length >= 4}>{busy ? <LoaderCircle size={23} className="spin"/> : <Upload size={23}/>}<strong>{busy ? '正在保存图片…' : assets.length >= 4 ? '已选择四张图片' : '拖放图片到这里，或点击选择'}</strong><span>JPG / PNG / WEBP · 每张最多 5 MB</span></button>{assets.length > 0 && <div className="media-attachments">{assets.map((asset, index) => <div className="media-attachment" key={asset.id}><img src={appPath(`/api/backend/v1/media/${asset.id}/content`)} alt={asset.alt || `第 ${index + 1} 张附件`}/><div className="media-attachment-controls"><span>图片 {index + 1}</span><button className="icon-button" aria-label={`图片${index + 1}前移`} disabled={disabled || busy || index === 0} onClick={() => reorder(index, -1)}><ChevronLeft size={15}/></button><button className="icon-button" aria-label={`图片${index + 1}后移`} disabled={disabled || busy || index === assets.length - 1} onClick={() => reorder(index, 1)}><ChevronRight size={15}/></button><button className="icon-button" aria-label={`移除图片${index + 1}`} disabled={disabled || busy} onClick={() => void remove(asset)}><Trash2 size={15}/></button></div><label><span>替代文本（ALT）</span><textarea aria-label={`图片${index + 1}替代文本`} value={alts[asset.id] ?? asset.alt} onChange={event => { const next = { ...altValues.current, [asset.id]: event.target.value }; altValues.current = next; setAlts(next); reportBusy(); queueAlt(asset.id); }} onBlur={() => void saveAlt(asset)} maxLength={1000} rows={2} disabled={disabled} placeholder="描述图片中的主要内容"/></label>{alts[asset.id] !== undefined && alts[asset.id] !== asset.alt && <button type="button" className="button button-secondary button-small media-alt-save" onClick={() => void saveAlt(asset)} disabled={disabled || busy}>保存 ALT</button>}</div>)}</div>}{errors.length > 0 && <div className="media-errors" role="status"><Info size={15}/><ul>{errors.map((error, index) => <li key={index}>{error}</li>)}</ul></div>}</section>;
+    return <section className="media-picker"><div className="media-heading"><span><ImagePlus size={17}/>{t('添加图片')}</span><span>{number(assets.length)} / {number(4)}</span></div><input ref={input} className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={event => { if (event.target.files)
+        void upload(event.target.files); }} aria-label={t('选择帖子图片')} disabled={disabled || busy || assets.length >= 4}/><button type="button" className={`media-dropzone ${dragging ? 'dragging' : ''}`} onClick={() => input.current?.click()} onDragOver={event => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop} disabled={disabled || busy || assets.length >= 4}>{busy ? <LoaderCircle size={23} className="spin"/> : <Upload size={23}/>}<strong>{t(busy ? '正在保存图片…' : assets.length >= 4 ? '已选择四张图片' : '拖放图片到这里，或点击选择')}</strong><span>{t('JPG / PNG / WEBP · 每张最多 5 MB')}</span></button>{assets.length > 0 && <div className="media-attachments">{assets.map((asset, index) => <div className="media-attachment" key={asset.id}><img src={appPath(`/api/backend/v1/media/${asset.id}/content`)} alt={asset.alt || t('第 {count} 张附件', { count: number(index + 1) })}/><div className="media-attachment-controls"><span>{t('图片 {count}', { count: number(index + 1) })}</span><button className="icon-button" aria-label={t('图片{count}前移', { count: number(index + 1) })} disabled={disabled || busy || index === 0} onClick={() => reorder(index, -1)}><ChevronLeft size={15}/></button><button className="icon-button" aria-label={t('图片{count}后移', { count: number(index + 1) })} disabled={disabled || busy || index === assets.length - 1} onClick={() => reorder(index, 1)}><ChevronRight size={15}/></button><button className="icon-button" aria-label={t('移除图片{count}', { count: number(index + 1) })} disabled={disabled || busy} onClick={() => void remove(asset)}><Trash2 size={15}/></button></div><label><span>{t('替代文本（ALT）')}</span><textarea aria-label={t('图片{count}替代文本', { count: number(index + 1) })} value={alts[asset.id] ?? asset.alt} onChange={event => { const next = { ...altValues.current, [asset.id]: event.target.value }; altValues.current = next; setAlts(next); reportBusy(); queueAlt(asset.id); }} onBlur={() => void saveAlt(asset)} maxLength={1000} rows={2} disabled={disabled} placeholder={t('描述图片中的主要内容')}/></label>{alts[asset.id] !== undefined && alts[asset.id] !== asset.alt && <button type="button" className="button button-secondary button-small media-alt-save" onClick={() => void saveAlt(asset)} disabled={disabled || busy}>{t('保存 ALT')}</button>}</div>)}</div>}{errors.length > 0 && <div className="media-errors" role="status"><Info size={15}/><ul>{errors.map((error, index) => <li key={index}>{typeof error === 'string' ? t(error) : t(error.template, { name: error.name, message: error.message ? t(error.message) : '' })}</li>)}</ul></div>}</section>;
 }
